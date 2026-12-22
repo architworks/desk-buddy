@@ -19,3 +19,6 @@ __pycache__/
 # --- This Mac only ---
 .DS_Store
 .vscode/
+
+# The server's own spending log
+server/spend.jsonl
