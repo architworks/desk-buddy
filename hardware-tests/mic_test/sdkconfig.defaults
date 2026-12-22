@@ -1,0 +1,6 @@
+# Settings for our board, the ESP32-S3 N16R8.
+CONFIG_IDF_TARGET="esp32s3"
+
+# N16 = 16 MB flash (ESP-IDF assumes 2 MB unless told)
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+

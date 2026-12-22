@@ -1,0 +1,11 @@
+# Starting settings for our board, the ESP32-S3 N16R8.
+# ESP-IDF generates sdkconfig from this file. Never put a password here.
+CONFIG_IDF_TARGET="esp32s3"
+
+# N16 = 16 MB flash (ESP-IDF assumes 2 MB unless told)
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+# R8 = 8 MB PSRAM, connected over 8 data lines ("octal")
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y

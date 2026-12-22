@@ -1,0 +1,21 @@
+# --- Secrets: never commit these ---
+# Server keys (Gemini etc). .env.example is the safe, empty template.
+.env
+.env.*
+!.env.example
+# ESP-IDF saves everything from menuconfig here, including a Wi-Fi password
+# in plain text. Shared settings go in sdkconfig.defaults instead.
+sdkconfig
+sdkconfig.old
+
+# --- Generated files: rebuilt from source ---
+build/
+managed_components/
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# --- This Mac only ---
+.DS_Store
+.vscode/
