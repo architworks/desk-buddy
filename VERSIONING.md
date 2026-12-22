@@ -22,15 +22,32 @@ Versions are `MAJOR.MINOR.PATCH`. While we are on `0.x`:
 Between releases the file ends in `-dev`, such as `0.2.0-dev`. A board reporting
 `-dev` is running unreleased code.
 
+## Branches
+
+| Branch | What it holds |
+|---|---|
+| `dev` | Daily work. It may be half-finished. |
+| `prod` | Only code that has been tested, on the real board for firmware. |
+
+All commits are made on `dev`. `prod` never gets commits of its own: at a release
+it moves forward to match `dev`. That move brings the firmware and the server
+together, so both must be working, even when only one gets a new version.
+
 ## Making a firmware release
 
 A tag is a permanent name for one commit, so we can always rebuild exactly what
-was on the board that day.
+was on the board that day. Release tags are made on `prod`.
 
-1. Test it on the real board.
-2. Remove `-dev` from `firmware/version.txt` and commit.
-3. Tag that commit: `git tag -a firmware-v0.1.0 -m "Face with moods"`
-4. Push both: `git push && git push origin firmware-v0.1.0`
-5. Set `firmware/version.txt` to the next `-dev` version and commit.
+1. On `dev`, remove `-dev` from `firmware/version.txt` and commit.
+2. Build that commit and test it on the real board. If it fails, fix it on `dev`
+   and test again.
+3. Move `prod` up to `dev`: `git switch prod && git merge --ff-only dev`
+4. Tag it: `git tag -a firmware-v0.1.0 -m "Face with moods"`
+5. Push both: `git push origin prod firmware-v0.1.0`
+6. Go back with `git switch dev`, set `firmware/version.txt` to the next `-dev`
+   version, commit and push.
+
+`--ff-only` makes git stop if `prod` has a commit that `dev` lacks, instead of
+quietly mixing the two.
 
 The server works the same way with its own file and `server-v` tags.
