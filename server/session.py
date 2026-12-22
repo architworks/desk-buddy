@@ -1,0 +1,307 @@
+"""One connected board: listens, answers, and stops when interrupted."""
+
+import asyncio
+import contextlib
+import io
+import itertools
+import json
+import logging
+import random
+import time
+import wave
+
+from fastapi import WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
+
+import protocol as p
+from brain import Brain, Done, Mood, NoAnswer, Sentence, UsingTool
+from memory import Memory
+from spend import Spend
+from tools.timers import timer_tools
+from voice import Voice
+
+LONGEST_QUESTION = 16 * p.MIC_RATE * 2  # bytes: the board stops at 15 s, plus a little
+SHORTEST_QUESTION = p.MIC_RATE * 2 // 5  # bytes: under 0.2 s can't be a question
+COMMAND_WAIT = 2  # seconds for the board to say a command worked
+ANSWER_WAIT = 45  # seconds for the whole answer to be written
+SOUND_AHEAD = 10  # seconds of sound the board may be holding
+
+# Said while a tool looks something up, so there isn't a long silence
+SLOW_TOOLS = {"get_weather", "search_web"}
+WAITING_WORDS = ("Let me check.", "One moment.", "Let me have a look.")
+
+log = logging.getLogger("uvicorn.error")
+
+
+class BoardGone(Exception):
+    """The connection closed while we were sending."""
+
+
+class Session:
+    def __init__(self, socket: WebSocket, brain: Brain, voice: Voice, memory: Memory, spend: Spend):
+        self.socket = socket
+        self.brain = brain
+        self.voice = voice
+        self.memory = memory
+        self.spend = spend
+        self.turn = 0  # the question being recorded
+        self.recording: bytearray | None = None
+        self.answering: asyncio.Task | None = None
+        self.answering_turn = 0
+        self.tidying: asyncio.Task | None = None
+        self.commands: dict[int, asyncio.Future] = {}
+        self.command_ids = itertools.count(1)
+        self.server_turns = itertools.count(p.FIRST_SERVER_TURN)
+
+    async def run(self) -> None:
+        try:
+            while True:
+                message = await self.socket.receive()
+                if message["type"] == "websocket.disconnect":
+                    break
+                if message.get("bytes") is not None:
+                    self.on_sound(message["bytes"])
+                else:
+                    await self.on_message(message.get("text") or "")
+        except WebSocketDisconnect:
+            pass
+        finally:
+            await self.stop_answering()
+            if self.tidying:
+                await self.tidying
+
+    # --- What the board sends ---
+
+    def on_sound(self, data: bytes) -> None:
+        try:
+            kind, turn, samples = p.unpack_sound(data)
+        except ValueError:
+            return
+        if kind == p.MIC and turn == self.turn and self.recording is not None:
+            room = LONGEST_QUESTION - len(self.recording)
+            self.recording += samples[:room]
+
+    async def on_message(self, text: str) -> None:
+        try:
+            message = p.FromBoard.validate_json(text)
+        except ValidationError:
+            log.warning("Ignored a message that isn't in the protocol")
+            return
+
+        match message:
+            case p.ListenStart():
+                await self.stop_answering()  # speaking again interrupts the last reply
+                self.turn, self.recording = message.turn, bytearray()
+            case p.ListenEnd() if message.turn == self.turn and self.recording is not None:
+                recording, self.recording = bytes(self.recording), None
+                self.start(message.turn, self.answer(message.turn, recording))
+            case p.Cancel():
+                if message.turn == self.turn:
+                    self.recording = None
+                if message.turn == self.answering_turn:
+                    await self.stop_answering()
+            case p.CommandResult():
+                waiting = self.commands.get(message.id)
+                if waiting and not waiting.done():
+                    waiting.set_result(message)
+            case p.Event() if message.kind != "stopped":
+                # Never talk over a question or an answer: the board is ringing anyway
+                if self.recording is None and not self.busy():
+                    turn = next(self.server_turns)
+                    self.start(turn, self.announce(turn, message))
+
+    # --- Answering ---
+
+    def busy(self) -> bool:
+        return self.answering is not None and not self.answering.done()
+
+    def start(self, turn: int, work) -> None:
+        self.answering_turn = turn
+        self.answering = asyncio.create_task(self.guarded(turn, work))
+
+    async def stop_answering(self) -> None:
+        if self.busy():
+            self.answering.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.answering
+        self.answering = None
+
+    async def guarded(self, turn: int, work) -> None:
+        """Whatever goes wrong, the board is told, so it never waits forever."""
+        try:
+            await work
+        except BoardGone:
+            log.info("The board left during a turn")
+        except NoAnswer:
+            await self.fail(turn, "not_understood")
+        except Exception as error:
+            # Only the kind of error: the full text could contain what was said
+            log.error("Turn failed: %s", type(error).__name__)
+            await self.fail(turn, "model_down")
+
+    async def fail(self, turn: int, code: p.ErrorCode) -> None:
+        with contextlib.suppress(BoardGone):
+            await self.send("error", turn=turn, code=code)
+
+    async def answer(self, turn: int, recording: bytes) -> None:
+        if len(recording) < SHORTEST_QUESTION:
+            await self.fail(turn, "not_understood")
+            return
+        if self.spend.limit_reached():
+            await self.fail(turn, "daily_limit")
+            return
+
+        started = time.monotonic()
+        before = self.spend.today()
+        await self.send("status", turn=turn, state="thinking")
+
+        # The brain writes sentences while the voice is still speaking earlier ones
+        speaker = Speaker(self, turn, started)
+        speaking = asyncio.create_task(speaker.run())
+        reply, mood, waiting_said = None, "happy", False
+        try:
+            async with asyncio.timeout(ANSWER_WAIT):
+                board_tools = timer_tools(self.command, self.brain.timezone)
+                async for piece in self.brain.answer(to_wav(recording), self.memory.context(), board_tools):
+                    match piece:
+                        case UsingTool():
+                            await self.send("status", turn=turn, state="using_tool")
+                            if piece.name in SLOW_TOOLS and not waiting_said:
+                                waiting_said = True
+                                speaker.say_soon(random.choice(WAITING_WORDS), "curious")
+                        case Mood():
+                            mood = piece.name
+                        case Sentence():
+                            speaker.say_soon(piece.text, mood)
+                        case Done():
+                            reply = piece.reply
+            if reply.heard.strip() and reply.text.strip():
+                self.memory.add(reply.heard.strip(), reply.text.strip())
+                self.tidying = asyncio.create_task(self.memory.compact(self.brain))
+            speaker.finish()
+            await speaking
+        finally:
+            if not speaking.done():
+                speaking.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await speaking
+
+        # Nothing was said, so there is nothing to follow up
+        await self.send("reply.end", turn=turn, listen=bool(reply.text.strip()))
+        log.info(
+            "Turn %d: first sound after %s, cost $%.4f, today $%.4f", turn,
+            f"{speaker.first_sound:.1f} s" if speaker.first_sound else "never",
+            self.spend.today() - before, self.spend.today(),
+        )
+
+    async def announce(self, turn: int, event: p.Event) -> None:
+        """Say what a timer or alarm was for."""
+        if self.spend.limit_reached():
+            return
+        name = "timer" if event.kind == "timer.rang" else "alarm"
+        text = f"Your {event.label} {name} is ringing!" if event.label else f"Your {name} is ringing!"
+        speaker = Speaker(self, turn, time.monotonic())
+        speaker.say_soon(text, "excited")
+        speaker.finish()
+        await speaker.run()
+        await self.send("reply.end", turn=turn, listen=False)
+
+    # --- Talking to the board ---
+
+    async def command(self, name: str, args: dict) -> str:
+        """Ask the board to do something, and wait to hear whether it did."""
+        id = next(self.command_ids)
+        self.commands[id] = asyncio.get_running_loop().create_future()
+        try:
+            await self.send("command", id=id, name=name, args=args)
+            async with asyncio.timeout(COMMAND_WAIT):
+                result = await self.commands[id]
+        except TimeoutError:
+            return "It did not work: the board didn't answer."
+        finally:
+            del self.commands[id]
+        data = json.dumps(result.data) if result.data is not None else ""
+        return f"{'Done.' if result.ok else 'It did not work.'} {data}".strip()
+
+    async def send(self, type: str, **fields) -> None:
+        try:
+            await self.socket.send_text(json.dumps({"type": type, **fields}))
+        except (WebSocketDisconnect, RuntimeError) as error:
+            raise BoardGone from error
+
+    async def send_sound(self, turn: int, samples: bytes) -> None:
+        try:
+            await self.socket.send_bytes(p.pack_sound(p.SPEAKER, turn, samples))
+        except (WebSocketDisconnect, RuntimeError) as error:
+            raise BoardGone from error
+
+
+class Speaker:
+    """Speaks a reply sentence by sentence, in order."""
+
+    def __init__(self, session: Session, turn: int, started: float):
+        self.session = session
+        self.turn = turn
+        self.started = started
+        self.sentences: asyncio.Queue[tuple[str, str] | None] = asyncio.Queue()
+        self.first_sound: float | None = None
+        self.sound_sent = 0.0  # seconds
+        self.voice_works = True
+
+    def say_soon(self, text: str, mood: str) -> None:
+        self.sentences.put_nowait((text, mood))
+
+    def finish(self) -> None:
+        self.sentences.put_nowait(None)
+
+    async def run(self) -> None:
+        face = None
+        while (next_one := await self.sentences.get()) is not None:
+            text, mood = next_one
+            if mood != face:
+                await self.session.send("reply.start", turn=self.turn, mood=mood)
+                face = mood
+            await self.session.send("reply.text", turn=self.turn, text=text)
+            if self.voice_works:
+                await self.say(text, mood)
+
+    async def say(self, text: str, mood: str) -> None:
+        left = b""
+        sound = self.session.voice.speak(text, mood)
+        try:
+            async with contextlib.aclosing(sound):
+                async for piece in sound:
+                    left += piece
+                    while len(left) >= p.SPEAKER_FRAME_BYTES:
+                        await self.send_frame(left[:p.SPEAKER_FRAME_BYTES])
+                        left = left[p.SPEAKER_FRAME_BYTES:]
+            if len(left) >= 2:
+                await self.send_frame(left[: len(left) // 2 * 2])
+        except BoardGone:
+            raise
+        except Exception as error:
+            # The words are already on the screen, so carry on without sound
+            log.error("The voice failed: %s", type(error).__name__)
+            self.voice_works = False
+            await self.session.fail(self.turn, "voice_down")
+
+    async def send_frame(self, samples: bytes) -> None:
+        now = time.monotonic()
+        if self.first_sound is None:
+            self.first_sound = now - self.started
+        played = now - self.started - self.first_sound
+        ahead = self.sound_sent - played
+        if ahead > SOUND_AHEAD:
+            await asyncio.sleep(ahead - SOUND_AHEAD)
+        await self.session.send_sound(self.turn, samples)
+        self.sound_sent += len(samples) / (p.SPEAKER_RATE * 2)
+
+
+def to_wav(samples: bytes) -> bytes:
+    file = io.BytesIO()
+    with wave.open(file, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(p.MIC_RATE)
+        w.writeframes(samples)
+    return file.getvalue()

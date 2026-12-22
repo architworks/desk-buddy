@@ -1,0 +1,112 @@
+import asyncio
+import json
+from datetime import date
+
+import httpx
+import pytest
+from conftest import UTC
+
+import spend as money
+from tools.calculator import calculate
+from tools.clock import time_elsewhere
+from tools.search import search_tool
+from tools.timers import timer_tools
+from tools.weather import weather_tool, which_day
+
+
+@pytest.mark.parametrize("sum, answer", [
+    ("1499 * 18 / 100", "269.82"), ("0.1 + 0.2", "0.3"), ("-(2 + 3) * 4", "-20"),
+    ("100", "100"), ("10 / 3", "3.33333333"), ("1/0", "You can't divide by zero."),
+])
+def test_calculator(sum, answer):
+    assert calculate(sum) == answer
+
+
+@pytest.mark.parametrize("sum", ["__import__('os')", "2 ** 9999999", "a + 1", "", "'x' * 9", "True + 1", "(" * 150])
+def test_calculator_only_does_sums(sum):
+    assert calculate(sum).startswith("I can only")
+
+
+def test_clock():
+    assert ":" in time_elsewhere("Asia/Tokyo")
+    for bad in ("Nowhere/Land", "../../etc/passwd", ""):
+        assert "not a timezone" in time_elsewhere(bad)
+
+
+def test_which_day():
+    wednesday = date(2026, 12, 23)
+    assert which_day("tomorrow", wednesday) == date(2026, 12, 24)
+    assert which_day("Sunday", wednesday) == date(2026, 12, 27)
+    assert which_day("2026-12-30", wednesday) == date(2026, 12, 30)
+    assert which_day("someday", wednesday) is None
+
+
+def web(handler) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+def forecast(request):
+    if request.url.host.startswith("geocoding"):
+        name = request.url.params["name"]
+        found = [{"name": "Paris", "country": "France", "latitude": 48.9, "longitude": 2.4, "timezone": "Europe/Paris"}]
+        return httpx.Response(200, json={"results": found} if name == "Paris" else {})
+    return httpx.Response(200, json={
+        "current": {"temperature_2m": 11.6, "weather_code": 2},
+        "daily": {"weather_code": [61], "temperature_2m_max": [14.2], "temperature_2m_min": [8.0],
+                  "precipitation_probability_max": [70]},
+    })
+
+
+def test_weather():
+    get = weather_tool(web(forecast), home=(51.5, -0.1), timezone=UTC)
+    today = asyncio.run(get())
+    assert "home" in today and "light rain" in today and "8 to 14 °C" in today and "right now 12" in today
+    assert "right now" not in asyncio.run(get("tomorrow"))
+    assert "Paris, France" in asyncio.run(get(city="Paris"))
+    assert "can't find" in asyncio.run(get(city="Zzz"))
+    assert "only have forecasts" in asyncio.run(get("2031-01-01"))
+
+
+def test_weather_without_home():
+    assert "isn't set" in asyncio.run(weather_tool(web(forecast), None, UTC)())
+
+
+def test_search(spend):
+    asked = []
+
+    def tavily(request):
+        asked.append((request.headers["authorization"], json.loads(request.content)))
+        return httpx.Response(200, json={"results": [{"title": "Big news", "content": "word " * 400}]})
+
+    text = asyncio.run(search_tool(web(tavily), "key", spend)("rockets", kind="news", since="day"))
+    assert "Big news" in text and len(text) < 700
+    header, body = asked[0]
+    assert header == "Bearer key"
+    assert body["topic"] == "news" and body["time_range"] == "day" and body["search_depth"] == "basic"
+    assert spend.searches_left() == money.SEARCHES_PER_MONTH - 1
+
+
+def test_search_stops_at_the_free_limit(spend, monkeypatch):
+    monkeypatch.setattr(money, "SEARCHES_PER_MONTH", 0)
+    text = asyncio.run(search_tool(web(lambda r: pytest.fail("searched anyway")), "key", spend)("x"))
+    assert "used up" in text
+
+
+def test_timers():
+    sent = []
+
+    async def send(name, args):
+        sent.append((name, args))
+        return "Done."
+
+    set_timer, set_alarm, _, cancel, stopwatch = timer_tools(send, UTC)
+    asyncio.run(set_timer(minutes=10, label="pasta"))
+    assert sent[-1] == ("timer.set", {"seconds": 600, "label": "pasta"})
+    assert "between" in asyncio.run(set_timer())
+    asyncio.run(set_alarm(7, repeat=["mon", "tue"]))
+    assert sent[-1][1]["repeat"] == ["mon", "tue"] and sent[-1][1]["date"] is None
+    asyncio.run(set_alarm(7))
+    assert sent[-1][1]["date"]
+    assert "isn't a time" in asyncio.run(set_alarm(25))
+    asyncio.run(stopwatch("start"))
+    assert sent[-1][0] == "stopwatch.start"

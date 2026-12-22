@@ -20,5 +20,9 @@ __pycache__/
 .DS_Store
 .vscode/
 
-# The server's own spending log
+# The server's memory and spending log, and any recordings
+server/*.db
+server/*.db-*
 server/spend.jsonl
+server/*.wav
+server/recordings/

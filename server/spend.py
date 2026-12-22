@@ -1,51 +1,59 @@
 """Keeps track of what the buddy costs, and stops it at a daily limit.
 
-Each paid call adds one line to spend.jsonl. The line holds token counts and
-cost, never what was said. On Gemini's free tier the cost is what the call
-would have cost on the paid tier.
+Every paid call is logged with its size and cost, never with what was said.
 """
 
-import json
-import os
+import time
 from datetime import datetime
-from pathlib import Path
+from zoneinfo import ZoneInfo
 
-LOG = Path(__file__).parent / "spend.jsonl"
+from storage import Storage
 
-# US dollars per million tokens: (input, output). Checked 22 Dec 2026 at
-# https://aistudio.google.com/docs/pricing
-PRICES = {
-    "gemini-3.5-flash-lite": (0.30, 2.50),
-}
+CHAT_MODEL = "gemini-3.5-flash-lite"
+GEMINI_VOICE = "gemini-3.8-flash-lite-tts"
+ELEVENLABS_VOICE = "eleven_flash_v2_5"
+SEARCH = "search"
 
-
-def daily_limit() -> float:
-    return float(os.getenv("DAILY_LIMIT_USD", "0.10"))
+SEARCHES_PER_MONTH = 1000  # Tavily's free allowance
 
 
-def spent_today() -> float:
-    if not LOG.exists():
-        return 0.0
-    today = datetime.now().date().isoformat()
-    rows = (json.loads(line) for line in LOG.read_text().splitlines())
-    return sum(row["usd"] for row in rows if row["time"].startswith(today))
+def price(service: str, when: datetime) -> tuple[float, float]:
+    """US dollars per million units (in, out). Checked 22 Dec 2026.
+
+    Units are tokens for Gemini and characters for ElevenLabs.
+    https://aistudio.google.com/docs/pricing and https://elevenlabs.io/pricing/api
+    """
+    if service == CHAT_MODEL:
+        return 0.30, 2.50
+    if service == GEMINI_VOICE:  # doubles on 1 January 2027
+        return (0.50, 6.00) if when.year < 2027 else (1.00, 12.00)
+    if service == ELEVENLABS_VOICE:
+        return 40.0, 0.0
+    if service == SEARCH:
+        return 0.0, 0.0
+    raise ValueError(f"No price known for {service}")
 
 
-def limit_reached() -> bool:
-    return spent_today() >= daily_limit()
+class Spend:
+    def __init__(self, storage: Storage, daily_limit_usd: float, timezone: ZoneInfo):
+        self.storage = storage
+        self.daily_limit = daily_limit_usd
+        self.timezone = timezone
 
+    def record(self, service: str, amount_in: int = 0, amount_out: int = 0) -> float:
+        """Work out the cost of one call, write it down, and return it."""
+        price_in, price_out = price(service, datetime.now(self.timezone))
+        usd = (amount_in * price_in + amount_out * price_out) / 1_000_000
+        self.storage.add_spend(time.time(), service, amount_in, amount_out, usd)
+        return usd
 
-def record(model: str, tokens_in: int, tokens_out: int) -> float:
-    """Work out the cost of one call, write it down, and return it."""
-    price_in, price_out = PRICES[model]
-    usd = (tokens_in * price_in + tokens_out * price_out) / 1_000_000
-    row = {
-        "time": datetime.now().isoformat(timespec="seconds"),
-        "model": model,
-        "tokens_in": tokens_in,
-        "tokens_out": tokens_out,
-        "usd": round(usd, 8),
-    }
-    with LOG.open("a") as f:
-        f.write(json.dumps(row) + "\n")
-    return usd
+    def today(self) -> float:
+        midnight = datetime.now(self.timezone).replace(hour=0, minute=0, second=0, microsecond=0)
+        return self.storage.spent_since(midnight.timestamp())
+
+    def limit_reached(self) -> bool:
+        return self.today() >= self.daily_limit
+
+    def searches_left(self) -> int:
+        start = datetime.now(self.timezone).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        return max(0, SEARCHES_PER_MONTH - self.storage.uses_since(start.timestamp(), SEARCH))
