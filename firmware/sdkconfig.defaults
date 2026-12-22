@@ -1,11 +1,15 @@
-# Starting settings for our board, the ESP32-S3 N16R8.
-# ESP-IDF generates sdkconfig from this file. Never put a password here.
+# Starting settings for our board. ESP-IDF generates sdkconfig from this file.
+# Never put a password here.
 CONFIG_IDF_TARGET="esp32s3"
 
-# N16 = 16 MB flash (ESP-IDF assumes 2 MB unless told)
+# 16 MB flash (ESP-IDF assumes 2 MB unless told)
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 
-# R8 = 8 MB PSRAM, connected over 8 data lines ("octal")
-CONFIG_SPIRAM=y
-CONFIG_SPIRAM_MODE_OCT=y
-CONFIG_SPIRAM_SPEED_80M=y
+# Drawing is a lot of maths: run at 240 MHz (the default is 160)
+# and ask the compiler for fast code rather than small code
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# Building the moods handles many shapes at once, which needs more scratch
+# memory (stack) than the 3,584 bytes the main program gets by default
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192

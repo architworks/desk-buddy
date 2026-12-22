@@ -1,0 +1,16 @@
+// The face: moods, how one turns into the next, and what keeps them alive.
+#pragma once
+
+typedef enum {
+    MOOD_IDLE, MOOD_HAPPY, MOOD_CALM, MOOD_EXCITED, MOOD_CONTENT, MOOD_SHY, MOOD_WINK,
+    MOOD_CURIOUS, MOOD_THINKING, MOOD_CONFUSED, MOOD_FOCUSED, MOOD_SURPRISED, MOOD_BORED,
+    MOOD_SAD, MOOD_GRUMPY, MOOD_SLEEPY, MOOD_ASLEEP,
+    MOOD_CHARGING, MOOD_BUSY, MOOD_ERROR,
+    MOOD_COUNT        // not a mood: always equals how many there are
+} mood_t;
+
+void face_init(void);
+void face_set_mood(mood_t mood);
+const char *face_mood_name(mood_t mood);
+void face_update(float dt);   // move everything on by dt seconds
+void face_draw(void);
