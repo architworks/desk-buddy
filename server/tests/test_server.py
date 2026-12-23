@@ -11,7 +11,7 @@ from starlette.websockets import WebSocketDisconnect
 import protocol as p
 import spend as money
 from app import create_app
-from brain import Done, Mood, NoAnswer, Reply, Sentence, UsingTool
+from brain import Done, Heard, Mood, NoAnswer, Reply, Sentence, UsingTool
 from conftest import UTC
 from session import WAITING_WORDS
 
@@ -27,6 +27,17 @@ class FakeBrain:
         self.stopped = 0
         self.compacted = 0
         self.behaviour = "reply"
+        self.for_buddy = True
+        self.judged = 0
+
+    async def listen(self, recording, context, followup):
+        self.judged += 1
+        await asyncio.sleep(0.05)  # after the answer has started
+        if self.for_buddy is None:
+            raise ConnectionError
+        if self.behaviour == "silence":
+            return Heard("", False)
+        return Heard("how is the weather", self.for_buddy or not followup)
 
     async def compact(self, context):
         self.compacted += 1
@@ -40,9 +51,6 @@ class FakeBrain:
                 raise NoAnswer
             if self.behaviour == "broken":
                 raise RuntimeError("private words")
-            if self.behaviour == "silence":
-                yield Done(Reply(mood="calm", text="", heard=""))
-                return
             said = "It is sunny."
             if self.behaviour == "timer":
                 yield UsingTool("set_timer")
@@ -52,7 +60,7 @@ class FakeBrain:
             yield Mood("happy")
             yield Sentence(said)
             yield Sentence("Enjoy it!")
-            yield Done(Reply(mood="happy", text=f"{said} Enjoy it!", heard="how is the weather"))
+            yield Done(Reply("happy", f"{said} Enjoy it!"))
         except asyncio.CancelledError:
             self.stopped += 1
             raise
@@ -87,8 +95,8 @@ def board(server):
         yield ws
 
 
-def ask(ws, turn=1, sound=SECOND):
-    ws.send_json({"type": "listen.start", "turn": turn, "reason": "wake"})
+def ask(ws, turn=1, sound=SECOND, reason="wake"):
+    ws.send_json({"type": "listen.start", "turn": turn, "reason": reason})
     ws.send_bytes(p.pack_sound(p.MIC, turn, sound))
     ws.send_json({"type": "listen.end", "turn": turn, "reason": "silence"})
 
@@ -127,7 +135,7 @@ def test_the_next_question_remembers_the_last(server, board):
     ask(board, 2)
     until(board, "reply.end")
     assert server.brain.compacted == 2
-    assert server.brain.asked[1][1] == [("how is the weather", "It is sunny. Enjoy it!")]
+    assert server.brain.asked[1][1] == [("how is the weather", "[happy] It is sunny. Enjoy it!", [])]
 
 
 def test_interrupting_stops_the_old_answer(server, board):
@@ -209,7 +217,7 @@ def test_a_slow_tool_fills_the_silence(server, board):
     # Each waiting phrase is made once, then kept
     waits = [text for text in server.voice.said if text in WAITING_WORDS]
     assert len(waits) == len(set(waits))
-    assert not any(words[0] in said for _, said in server.app.state.memory.context().turns)
+    assert not any(words[0] in said for _, said, _ in server.app.state.memory.context().turns)
 
 
 def test_nothing_said_means_no_follow_up(server, board):
@@ -278,3 +286,24 @@ def test_long_answers_are_not_sent_too_far_ahead(server, board, monkeypatch):
     ask(board)
     until(board, "reply.end")
     assert time.monotonic() - began > 0.35  # half a second of sound, 0.05 ahead
+
+
+@pytest.mark.parametrize("behaviour, for_buddy", [
+    ("reply", False), ("slow", False), ("timer", False), ("garbled", False), ("reply", None),
+])
+def test_talk_to_someone_else_is_ignored(server, board, behaviour, for_buddy):
+    server.brain.behaviour, server.brain.for_buddy = behaviour, for_buddy  # None: the judge is broken
+    ask(board, reason="followup")
+    messages, sound = until(board, "reply.end")
+    assert [m["type"] for m in messages] == ["status", "reply.end"]  # no words, and no command to the board
+    assert messages[-1]["listen"] is False and sound == b""
+    assert server.app.state.memory.context().turns == []
+
+
+@pytest.mark.parametrize("reason, for_buddy, judged", [("followup", True, 1), ("wake", None, 1), ("wake", False, 1)])
+def test_talk_to_buddy_is_answered(server, board, reason, for_buddy, judged):
+    server.brain.for_buddy = for_buddy  # None: the judge is broken
+    ask(board, reason=reason)
+    messages, _ = until(board, "reply.end")
+    assert [m["text"] for m in messages if m["type"] == "reply.text"] == ["It is sunny.", "Enjoy it!"]
+    assert server.brain.judged == judged

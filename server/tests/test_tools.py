@@ -8,8 +8,9 @@ from conftest import UTC
 
 import spend as money
 from tools.calculator import calculate
-from tools.clock import time_elsewhere
+from tools.clock import clock_rule, time_elsewhere
 from tools.search import search_tool
+from tools.volume import volume_tool
 from tools.timers import timer_tools
 from tools.weather import weather_tool, which_day
 
@@ -110,3 +111,23 @@ def test_timers():
     assert "isn't a time" in asyncio.run(set_alarm(25))
     asyncio.run(stopwatch("start"))
     assert sent[-1][0] == "stopwatch.start"
+
+
+def test_clock_rule():
+    assert clock_rule("Asia/Kolkata") == "IST-5:30"
+    assert clock_rule("Europe/London") == "GMT0BST,M3.5.0/1,M10.5.0"
+    assert clock_rule("Nowhere/Land") == ""
+
+
+def test_volume():
+    sent = []
+
+    async def send(name, args):
+        sent.append((name, args))
+        return "Done."
+
+    volume = volume_tool(send)
+    asyncio.run(volume(to=140))
+    asyncio.run(volume(by=-20))
+    asyncio.run(volume())
+    assert sent == [("volume", {"to": 100}), ("volume", {"by": -20}), ("volume", {})]

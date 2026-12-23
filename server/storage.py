@@ -4,6 +4,7 @@ This is the only file that writes SQL, so moving to Postgres when the server is
 hosted changes nothing else.
 """
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -12,7 +13,8 @@ CREATE TABLE IF NOT EXISTS turns (
     id INTEGER PRIMARY KEY,
     time REAL NOT NULL,      -- seconds since 1970
     heard TEXT NOT NULL,     -- what you said
-    said TEXT NOT NULL       -- what Buddy answered
+    said TEXT NOT NULL,      -- what Buddy answered
+    used TEXT NOT NULL DEFAULT '[]'  -- the tools it used, as JSON
 );
 CREATE TABLE IF NOT EXISTS summary (
     id INTEGER PRIMARY KEY CHECK (id = 1),  -- there is only ever one
@@ -35,22 +37,25 @@ class Storage:
         # long as we ask, and Python's driver takes care of the locking.
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         self.db.executescript(TABLES)
+        if "used" not in [column[1] for column in self.db.execute("PRAGMA table_info(turns)")]:
+            self.db.execute("ALTER TABLE turns ADD COLUMN used TEXT NOT NULL DEFAULT '[]'")  # made before 23 Dec
 
     def close(self) -> None:
         self.db.close()
 
     # --- Conversation ---
 
-    def add_turn(self, time: float, heard: str, said: str) -> None:
-        self.db.execute("INSERT INTO turns (time, heard, said) VALUES (?, ?, ?)", (time, heard, said))
+    def add_turn(self, time: float, heard: str, said: str, used: list[dict]) -> None:
+        self.db.execute("INSERT INTO turns (time, heard, said, used) VALUES (?, ?, ?, ?)",
+                        (time, heard, said, json.dumps(used)))
 
     def last_turn_time(self) -> float | None:
         return self.db.execute("SELECT max(time) FROM turns").fetchone()[0]
 
-    def recent_turns(self, count: int) -> list[tuple[str, str]]:
+    def recent_turns(self, count: int) -> list[tuple[str, str, list[dict]]]:
         """The newest turns, oldest first."""
-        rows = self.db.execute("SELECT heard, said FROM turns ORDER BY id DESC LIMIT ?", (count,))
-        return rows.fetchall()[::-1]
+        rows = self.db.execute("SELECT heard, said, used FROM turns ORDER BY id DESC LIMIT ?", (count,))
+        return [(heard, said, json.loads(used)) for heard, said, used in rows][::-1]
 
     def turn_ids(self, count: int) -> list[int]:
         """The ids of the turns that recent_turns gives."""

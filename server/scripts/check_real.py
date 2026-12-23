@@ -104,21 +104,20 @@ async def main() -> None:
                 elif isinstance(piece, Sentence) and first is None:
                     first = time.monotonic() - began
                 elif isinstance(piece, Done):
-                    reply = piece.reply
+                    reply, used = piece.reply, piece.used
             good = expected in watch.answers.get(tool, "")
             all_good &= good
             print(f"\n{'PASS' if good else 'FAIL'}  asked:  {question}")
-            print(f"      heard:  {reply.heard}")
             for name, answer in watch.answers.items():
                 print(f"      {name}: {answer[:900]}")
             print(f"      answer: [{reply.mood}] {reply.text}")
             print(f"      chose a tool after {chose or 0:.1f} s, tool took {watch.seconds:.1f} s, "
                   f"first sentence after {first or 0:.1f} s, ${spend.today() - before:.4f}")
-            context.turns.append((reply.heard, reply.text))
+            context.turns.append((question, reply.tagged(), used))
 
         # A long chat: the dog's name is in the part that gets summarised
-        chat = [("My dog is called Biscuit and he turns five in March.", "Aw, happy early birthday, Biscuit!")]
-        chat += [(f"What is {n} plus {n}?", f"That is {n + n}.") for n in range(1, 10)]
+        chat = [("My dog is called Biscuit and he turns five in March.", "Aw, happy early birthday, Biscuit!", [])]
+        chat += [(f"What is {n} plus {n}?", f"That is {n + n}.", []) for n in range(1, 10)]
         before, began = spend.today(), time.monotonic()
         summary, folded = await brain.compact(Context("", chat))
         print(f"\nCompacted {folded} turns in {time.monotonic() - began:.1f} s, ${spend.today() - before:.4f}: {summary}")

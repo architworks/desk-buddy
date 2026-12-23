@@ -14,10 +14,11 @@ from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
 import protocol as p
-from brain import Brain, Done, Mood, NoAnswer, Sentence, UsingTool
-from memory import Memory
+from brain import Brain, Done, Heard, Mood, NoAnswer, Sentence, UsingTool
+from memory import Context, Memory
 from spend import Spend
 from tools.timers import timer_tools
+from tools.volume import volume_tool
 from voice import Voice
 
 LONGEST_QUESTION = 16 * p.MIC_RATE * 2  # bytes: the board stops at 15 s, plus a little
@@ -48,6 +49,7 @@ class Session:
         self.recording: bytearray | None = None
         self.answering: asyncio.Task | None = None
         self.answering_turn = 0
+        self.followup = False  # this question came without "Hey Buddy"
         self.tidying: asyncio.Task | None = None
         self.commands: dict[int, asyncio.Future] = {}
         self.command_ids = itertools.count(1)
@@ -92,9 +94,10 @@ class Session:
             case p.ListenStart():
                 await self.stop_answering()  # speaking again interrupts the last reply
                 self.turn, self.recording = message.turn, bytearray()
+                self.followup = message.reason == "followup"
             case p.ListenEnd() if message.turn == self.turn and self.recording is not None:
                 recording, self.recording = bytes(self.recording), None
-                self.start(message.turn, self.answer(message.turn, recording))
+                self.start(message.turn, self.answer(message.turn, recording, self.followup))
             case p.Cancel():
                 if message.turn == self.turn:
                     self.recording = None
@@ -143,7 +146,19 @@ class Session:
         with contextlib.suppress(BoardGone):
             await self.send("error", turn=turn, code=code)
 
-    async def answer(self, turn: int, recording: bytes) -> None:
+    async def listen(self, recording: bytes, context: Context, followup: bool) -> Heard:
+        try:
+            return await self.brain.listen(recording, context, followup)
+        except Exception as error:
+            log.error("Couldn't judge a recording: %s", type(error).__name__)
+            return Heard("", answer=not followup)  # after "Hey Buddy", an answer is expected
+
+    async def answer(self, turn: int, recording: bytes, followup: bool) -> None:
+        """Answer a question, unless nobody spoke or it wasn't said to Buddy.
+
+        That is judged while the answer is being written, to save time. Nothing
+        is said and no command goes to the board until the judgement is in.
+        """
         if len(recording) < SHORTEST_QUESTION:
             await self.fail(turn, "not_understood")
             return
@@ -158,36 +173,53 @@ class Session:
         # The brain writes sentences while the voice is still speaking earlier ones
         speaker = Speaker(self, turn, started)
         speaking = asyncio.create_task(speaker.run())
-        reply, mood, waiting_said = None, "happy", False
+        done, mood, waiting_said = None, "happy", False
+        sound, context = to_wav(recording), self.memory.context()
+        judging = asyncio.create_task(self.listen(sound, context, followup))
+
+        async def command(name: str, args: dict) -> str:
+            if not (await asyncio.shield(judging)).answer:
+                return "Not done: that wasn't said to you."
+            return await self.command(name, args)
         try:
             async with asyncio.timeout(ANSWER_WAIT):
-                board_tools = timer_tools(self.command, self.brain.timezone)
-                async for piece in self.brain.answer(to_wav(recording), self.memory.context(), board_tools):
-                    match piece:
-                        case UsingTool():
-                            await self.send("status", turn=turn, state="using_tool")
-                            if piece.name in SLOW_TOOLS and not waiting_said:
-                                waiting_said = True
-                                speaker.say_soon(random.choice(WAITING_WORDS), "curious")
-                        case Mood():
-                            mood = piece.name
-                        case Sentence():
-                            speaker.say_soon(piece.text, mood)
-                        case Done():
-                            reply = piece.reply
-            if reply.heard.strip() and reply.text.strip():
-                self.memory.add(reply.heard.strip(), reply.text.strip())
+                board_tools = [*timer_tools(command, self.brain.timezone), volume_tool(command)]
+                try:
+                    async with contextlib.aclosing(self.brain.answer(sound, context, board_tools)) as pieces:
+                        async for piece in pieces:
+                            if not (await asyncio.shield(judging)).answer:
+                                break
+                            match piece:
+                                case UsingTool():
+                                    await self.send("status", turn=turn, state="using_tool")
+                                    if piece.name in SLOW_TOOLS and not waiting_said:
+                                        waiting_said = True
+                                        speaker.say_soon(random.choice(WAITING_WORDS), "curious")
+                                case Mood():
+                                    mood = piece.name
+                                case Sentence():
+                                    speaker.say_soon(piece.text, mood)
+                                case Done():
+                                    done = piece
+                except NoAnswer:
+                    if (await asyncio.shield(judging)).answer:
+                        raise
+            if done is None:
+                log.info("Turn %d: no answer, because nobody spoke to Buddy", turn)
+            elif judging.result().words and not done.failed:
+                self.memory.add(judging.result().words, done.reply.tagged(), done.used)
                 self.tidying = asyncio.create_task(self.memory.compact(self.brain))
             speaker.finish()
             await speaking
         finally:
+            judging.cancel()
             if not speaking.done():
                 speaking.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await speaking
 
-        # Nothing was said, so there is nothing to follow up
-        await self.send("reply.end", turn=turn, listen=bool(reply.text.strip()))
+        # Without an answer there is nothing to follow up, so it needs "Hey Buddy" again
+        await self.send("reply.end", turn=turn, listen=done is not None)
         log.info(
             "Turn %d: first sound after %s, cost $%.4f, today $%.4f", turn,
             f"{speaker.first_sound:.1f} s" if speaker.first_sound else "never",

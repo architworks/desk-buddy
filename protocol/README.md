@@ -21,10 +21,10 @@ seconds:
 The server answers:
 
 ```json
-{"type": "hello", "protocol": 1, "server": "0.1.0", "time": 1798000000, "timezone": "UTC"}
+{"type": "hello", "protocol": 1, "server": "0.1.0", "time": 1798000000, "timezone": "Asia/Kolkata", "clock_rule": "IST-5:30"}
 ```
 
-`time` is in seconds since 1970. If the versions differ, the server also sends
+`time` is in seconds since 1970. `clock_rule` is the time zone in the short form that C understands, including when the clocks change. It may be empty. If the versions differ, the server also sends
 the error `wrong_protocol` and closes the connection.
 
 ## Turns
@@ -77,6 +77,7 @@ Error codes: `daily_limit`, `model_down`, `voice_down`, `not_understood`,
 | `alarm.set` | `hour`, `minute`, `label`, and either `repeat` (such as `["mon", "fri"]`) or `date` (`YYYY-MM-DD`) | The new alarm |
 | `timers.list` | none | A list of timers and alarms |
 | `timers.cancel` | `id` | none |
+| `volume` | `to` (0 to 100), or `by` (such as -20). Neither: only read it | `volume` |
 | `stopwatch.start`, `.stop`, `.reset`, `.read` | none | `seconds`, `running` |
 
 A timer or alarm is described as `{id, kind, label, rings_at, seconds_left}`.

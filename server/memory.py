@@ -18,7 +18,8 @@ class Context:
     """What Gemini is told about the conversation so far."""
 
     summary: str = ""
-    turns: list[tuple[str, str]] = field(default_factory=list)  # (you said, Buddy said)
+    # (you said, Buddy said, the tools it used: each has a name, args and result)
+    turns: list[tuple[str, str, list[dict]]] = field(default_factory=list)
 
 
 class Memory:
@@ -35,9 +36,9 @@ class Memory:
             return Context()
         return Context(self.storage.summary(), self.storage.recent_turns(MOST_TURNS))
 
-    def add(self, heard: str, said: str) -> None:
+    def add(self, heard: str, said: str, used: list[dict] = ()) -> None:
         self.context()  # clears an old conversation first
-        self.storage.add_turn(time.time(), heard, said)
+        self.storage.add_turn(time.time(), heard, said, list(used))
 
     async def compact(self, brain) -> None:
         """Fold older turns into the summary, if there are enough of them.

@@ -41,6 +41,7 @@ class Timers:
         self.next_id = 1
         self.watch_started: float | None = None
         self.watch_total = 0.0
+        self.volume = 60
 
     def do(self, name: str, args: dict) -> tuple[bool, object]:
         match name:
@@ -56,6 +57,12 @@ class Timers:
                     return False, "there is nothing with that id"
                 item["task"].cancel()
                 return True, None
+            case "volume":
+                if "to" in args:
+                    self.volume = args["to"]
+                elif "by" in args:
+                    self.volume = max(10, min(100, self.volume + args["by"]))
+                return True, {"volume": self.volume}
             case "stopwatch.start":
                 self.watch_started = self.watch_started or time.time()
             case "stopwatch.stop":

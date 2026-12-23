@@ -21,7 +21,7 @@ from session import WAITING_WORDS, Session
 from spend import Spend
 from storage import Storage
 from tools.calculator import calculate
-from tools.clock import time_elsewhere
+from tools.clock import clock_rule, time_elsewhere
 from tools.search import search_tool
 from tools.weather import weather_tool
 from voice import Remembering, Voice, make_voice
@@ -88,17 +88,18 @@ def create_app(settings: config.Settings | None = None, brain: Brain | None = No
         if state.spend.limit_reached():
             raise HTTPException(429, f"Today's ${state.spend.daily_limit:.2f} limit is used up")
         before = state.spend.today()
-        used, reply = [], None
+        used, done = [], None
         try:
             async for piece in state.brain.answer(body.message, state.memory.context()):
                 if isinstance(piece, UsingTool):
                     used.append(piece.name)
                 elif isinstance(piece, Done):
-                    reply = piece.reply
+                    done = piece
         except Exception as error:
             log.error("Gemini call failed: %s", type(error).__name__)
             raise HTTPException(502, f"Gemini call failed: {type(error).__name__}")
-        state.memory.add(body.message, reply.text)
+        reply = done.reply
+        state.memory.add(body.message, reply.tagged(), done.used)
         later.add_task(state.memory.compact, state.brain)
         today = state.spend.today()
         return ChatOut(mood=reply.mood, text=reply.text, tools_used=used,
@@ -122,6 +123,7 @@ def create_app(settings: config.Settings | None = None, brain: Brain | None = No
         await socket.send_text(json.dumps({
             "type": "hello", "protocol": protocol.VERSION, "server": VERSION,
             "time": int(datetime.now().timestamp()), "timezone": str(s.timezone),
+            "clock_rule": clock_rule(str(s.timezone)),
         }))
         if hello.protocol != protocol.VERSION:
             await socket.send_text(json.dumps({"type": "error", "turn": 0, "code": "wrong_protocol"}))
