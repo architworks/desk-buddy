@@ -9,8 +9,18 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.7.19~2
+  espressif/cmake_utilities:
+    component_hash: 351350613ceafba240b761b4ea991e0f231ac7a9f59a9ee901f751bddc0bb18f
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.1'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 0.5.3
   espressif/dl_fft:
-    component_hash: 965be7152132b365061abf5fc5fc7b85e525f73b94a204cdda61cfe9572c0d77
+    component_hash: 9b7287ae3e8a23ec55b7ce325cdbf9f9c06243eacacbea77235220ca95f30ca0
     dependencies:
     - name: idf
       require: private
@@ -18,7 +28,7 @@ dependencies:
     source:
       registry_url: https://components.espressif.com
       type: service
-    version: 0.8.0
+    version: 0.8.1
   espressif/esp-dl:
     component_hash: e83d021034c880f8f02164b62e2d43ee9118e429bca6e7e91611845d2e19149a
     dependencies:
@@ -69,6 +79,26 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 3.0.0
+  espressif/esp_lcd_st7796:
+    component_hash: cf252db91cd7b0928b0e03916047d1b90fde8502f9ed00328aa22587d37246a1
+    dependencies:
+    - name: espressif/cmake_utilities
+      registry_url: https://components.espressif.com
+      require: private
+      version: 0.*
+    - name: idf
+      require: private
+      version: '>=5.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32
+    - esp32s2
+    - esp32s3
+    - esp32p4
+    - esp32c3
+    version: 1.5.0
   espressif/esp_new_jpeg:
     component_hash: e1e7e6991193c41ed6c9fc386702aa7821433319e7aa9c3147cd3236310cd69c
     dependencies: []
@@ -105,8 +135,9 @@ dependencies:
 direct_dependencies:
 - espressif/cjson
 - espressif/esp-sr
+- espressif/esp_lcd_st7796
 - espressif/esp_websocket_client
 - idf
-manifest_hash: 9a8645ffa9ae9cd91f342f7c2603dc44362af67ccd7ee34eb39bfee1953595f0
+manifest_hash: 25d1e2b8dbd3d5a6e5b11dcd083b7039fc2a45fd612f943d84c2757ceddbd967
 target: esp32s3
 version: 3.0.0
