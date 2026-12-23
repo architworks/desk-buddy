@@ -7,6 +7,7 @@
 #include <time.h>
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "acts.h"
@@ -90,7 +91,7 @@ static void pull(spring_t *s, float to, float dt)
     s->now += s->speed * dt;
 }
 
-static spring_t face_x = { 240 }, face_y = { 112 }, face_size = { 1.3f };
+static spring_t face_x = { 240, 0 }, face_y = { 112, 0 }, face_size = { 1.3f, 0 };
 
 // How visible each part is: 0 = gone, 1 = there
 static float rain_seen, umbrella_open;
@@ -594,26 +595,45 @@ static void draw_page(const char *text)
 // ------------------------------------------------------------------------
 
 #if CONFIG_BUDDY_TOUR
+// Where the time in a frame goes
+static int64_t spent_on[4], clock_at;
+static void lap(int part)
+{
+    int64_t now = esp_timer_get_time();
+    if (part >= 0) spent_on[part] += now - clock_at;
+    clock_at = now;
+}
+
 // Every screen in turn, for looking at them and timing them. See Kconfig.projbuild.
 static void tour(picture_t *p, float dt)
 {
     static const struct { const char *name; short minute; sky_t sky; scene_t scene; mood_t mood; act_t act; page_id_t page; } STOPS[] = {
-        { "home", 12 * 60, SKY_CLEAR }, { "sunrise", 398, SKY_CLEAR }, { "sunset", 1075, SKY_CLEAR },
-        { "rain", 15 * 60, SKY_RAIN }, { "night", 1, SKY_CLEAR },
-        { "listening", 12 * 60, SKY_CLEAR, SCENE_LISTENING, MOOD_LISTENING },
-        { "thinking", 12 * 60, SKY_CLEAR, SCENE_THINKING, MOOD_THINKING },
-        { "ringing", 12 * 60, SKY_CLEAR, SCENE_RINGING, MOOD_EXCITED },
-        { "reading", 720, SKY_CLEAR, 0, 0, READING }, { "music", 720, SKY_CLEAR, 0, 0, MUSIC },
-        { "cookie", 720, SKY_CLEAR, 0, 0, COOKIE }, { "chai", 720, SKY_CLEAR, 0, 0, CHAI },
-        { "ball", 720, SKY_CLEAR, 0, 0, BALL }, { "nap", 720, SKY_CLEAR, 0, 0, NAP },
-        { "weather page", 720, SKY_CLEAR, 0, 0, 0, WEATHER_PAGE }, { "timers page", 720, SKY_CLEAR, 0, 0, 0, TIMERS_PAGE },
+        { "home", 12 * 60, SKY_CLEAR, SCENE_HOME, MOOD_IDLE, NO_ACT, NO_PAGE },
+        { "sunrise", 398, SKY_CLEAR, SCENE_HOME, MOOD_IDLE, NO_ACT, NO_PAGE },
+        { "sunset", 1075, SKY_CLEAR, SCENE_HOME, MOOD_IDLE, NO_ACT, NO_PAGE },
+        { "rain", 15 * 60, SKY_RAIN, SCENE_HOME, MOOD_IDLE, NO_ACT, NO_PAGE },
+        { "night", 1, SKY_CLEAR, SCENE_HOME, MOOD_IDLE, NO_ACT, NO_PAGE },
+        { "listening", 12 * 60, SKY_CLEAR, SCENE_LISTENING, MOOD_LISTENING, NO_ACT, NO_PAGE },
+        { "thinking", 12 * 60, SKY_CLEAR, SCENE_THINKING, MOOD_THINKING, NO_ACT, NO_PAGE },
+        { "ringing", 12 * 60, SKY_CLEAR, SCENE_RINGING, MOOD_EXCITED, NO_ACT, NO_PAGE },
+        { "reading", 720, SKY_CLEAR, SCENE_HOME, MOOD_IDLE, READING, NO_PAGE },
+        { "music", 720, SKY_CLEAR, SCENE_HOME, MOOD_IDLE, MUSIC, NO_PAGE },
+        { "cookie", 720, SKY_CLEAR, SCENE_HOME, MOOD_IDLE, COOKIE, NO_PAGE },
+        { "chai", 720, SKY_CLEAR, SCENE_HOME, MOOD_IDLE, CHAI, NO_PAGE },
+        { "ball", 720, SKY_CLEAR, SCENE_HOME, MOOD_IDLE, BALL, NO_PAGE },
+        { "nap", 720, SKY_CLEAR, SCENE_HOME, MOOD_IDLE, NAP, NO_PAGE },
+        { "weather page", 720, SKY_CLEAR, SCENE_HOME, MOOD_IDLE, NO_ACT, WEATHER_PAGE },
+        { "timers page", 720, SKY_CLEAR, SCENE_HOME, MOOD_IDLE, NO_ACT, TIMERS_PAGE },
     };
     static int stop, frames;
     static float spent;
     spent += dt;
     frames++;
     if (spent > 12) {
-        ESP_LOGI("tour", "%s: %.1f frames a second", STOPS[stop].name, frames / spent);
+        ESP_LOGI("tour", "%s: %.1f frames a second. In ms: wipe %.1f, words %.1f, face %.1f, compare and wait %.1f",
+                 STOPS[stop].name, frames / spent, spent_on[0] / 1e3 / frames, spent_on[1] / 1e3 / frames,
+                 spent_on[2] / 1e3 / frames, spent_on[3] / 1e3 / frames);
+        memset(spent_on, 0, sizeof(spent_on));
         stop = (stop + 1) % (sizeof(STOPS) / sizeof(STOPS[0]));
         spent = frames = 0;
         if (STOPS[stop].act) acts_start(STOPS[stop].act);
@@ -630,6 +650,10 @@ static void tour(picture_t *p, float dt)
     p->open = STOPS[stop].page;
     strcpy(p->title, "Pasta's done");
 }
+#endif
+
+#if !CONFIG_BUDDY_TOUR
+static void lap(int part) { }
 #endif
 
 void ui_init(void)
@@ -738,7 +762,9 @@ void ui_frame(float dt)
 
     // 3. Draw it, from back to front
     update_sky(&p, minute, (night || sunrise || sunset || wet) && p.scene != SCENE_RINGING, wet, !home && !asleep, dt);
+    lap(-1);
     draw_begin();
+    lap(0);
     draw_view(0, 0, 1);
     if (rain_seen > 0) sky_rain(t, umbrella_open > 0.5f, rain_seen * (home || asleep ? 1 : 0.4f));
     if (home_seen > 0) draw_home(&p, home_seen);
@@ -750,6 +776,7 @@ void ui_frame(float dt)
     if (words_seen > 0) draw_words(words_seen);
     if (notice_seen > 0) draw_notice(p.notice, notice_seen);
 
+    lap(1);
     if (umbrella_open > 0 && !umbrella_painted) sky_umbrella(face_x.now, face_y.now, umbrella_open);
     draw_dim(1 - night_seen * 0.38f);
     draw_view_turned(face_x.now, face_y.now, FACE_SIZE / 2, 106, face_size.now, acts_tilt());
@@ -760,5 +787,7 @@ void ui_frame(float dt)
     acts_draw_ball();
 
     if (ring_seen > 0) draw_ringing(&p, ring_seen);
+    lap(2);
     draw_end();                                            // waits here while the last picture goes out
+    lap(3);
 }

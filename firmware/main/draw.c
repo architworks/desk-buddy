@@ -264,7 +264,8 @@ static float bitten_distance(const void *shape, float x, float y)
 void draw_bitten(float x, float y, float radius, const dot_t *bites, int count, float bite, colour_t c, float strength)
 {
     dot_t at = on_screen(x, y);
-    bitten_t b = { at.x, at.y, radius * view.scale, bite * view.scale, count < 4 ? count : 4 };
+    bitten_t b = { .x = at.x, .y = at.y, .radius = radius * view.scale, .bite = bite * view.scale };
+    b.count = count < 4 ? count : 4;
     for (int i = 0; i < b.count; i++) b.bites[i] = on_screen(bites[i].x, bites[i].y);
     paint(bitten_distance, &b, at.x - b.radius, at.y - b.radius, at.x + b.radius, at.y + b.radius, c, strength);
 }
@@ -336,6 +337,8 @@ typedef struct {
     // out once per row and not once per pixel
     float row;
     float py[MOST_DOTS], py_dy[MOST_DOTS];
+    float gap2[MOST_DOTS];            // this piece is at least this far from the row, squared
+    int last;                         // the nearest piece to the last pixel: likely the nearest again
     int crossings;
     float cross_x[MOST_DOTS];              // where this row crosses the outline
 } placed_t;
@@ -349,6 +352,7 @@ static void place(placed_t *l, const dot_t *points, int count, bool closed,
     l->pen = pen;
     l->row = -1e9f;
     l->count = 0;
+    l->last = 0;
 
     for (int i = 0; i < count; i++) {
         dot_t at = on_screen(cx + points[i].x, cy + points[i].y);
@@ -377,22 +381,32 @@ static void start_row(placed_t *l, float y)
     for (int i = 0; i < l->count; i++) {
         l->py[i] = y - l->y[i];
         l->py_dy[i] = l->py[i] * l->dy[i];
+        float other = l->py[i] - l->dy[i];             // the same, for its other end
+        float gap = l->py[i] * other <= 0 ? 0 : smaller(fabsf(l->py[i]), fabsf(other));
+        l->gap2[i] = gap * gap;
         int j = i + 1 < l->count ? i + 1 : 0;
         if ((l->y[i] > y) != (l->y[j] > y))
             l->cross_x[l->crossings++] = l->x[i] + l->dx[i] * l->py[i] / l->dy[i];
     }
 }
 
+static inline float piece_distance2(const placed_t *l, int i, float x)
+{
+    float fx = x - l->x[i];
+    float along = limit((fx * l->dx[i] + l->py_dy[i]) * l->inv[i], 0, 1);
+    float ex = fx - l->dx[i] * along, ey = l->py[i] - l->dy[i] * along;
+    return ex * ex + ey * ey;
+}
+
 // Distance to the outline itself, never negative
 static float outline_distance(placed_t *l, float x, float y)
 {
     if (y != l->row) start_row(l, y);
-    float nearest2 = 1e9f;
+    float nearest2 = piece_distance2(l, l->last, x);
     for (int i = 0; i < l->count; i++) {
-        float fx = x - l->x[i];
-        float along = limit((fx * l->dx[i] + l->py_dy[i]) * l->inv[i], 0, 1);
-        float ex = fx - l->dx[i] * along, ey = l->py[i] - l->dy[i] * along;
-        nearest2 = smaller(nearest2, ex * ex + ey * ey);
+        if (l->gap2[i] >= nearest2) continue;          // can't be nearer: skip the maths
+        float d2 = piece_distance2(l, i, x);
+        if (d2 < nearest2) { nearest2 = d2; l->last = i; }
     }
     return sqrtf(nearest2);
 }
