@@ -25,7 +25,7 @@ from storage import Storage
 from tools.calculator import calculate
 from tools.clock import clock_rule, time_elsewhere
 from tools.search import search_tool
-from tools.weather import weather_tool
+from tools.weather import HomeWeather, weather_tool
 from voice import Remembering, Voice, make_voice
 
 VERSION = (config.HERE / "version.txt").read_text().strip()
@@ -67,6 +67,7 @@ def create_app(settings: config.Settings | None = None, brain: Brain | None = No
             ]
             app.state.brain = brain or Brain(s.gemini_api_key, spend, s.timezone, tools)
             app.state.live = live or Live(s.gemini_api_key, spend, s.timezone, tools)
+            app.state.weather = HomeWeather(http, s.home, s.timezone) if s.home else None
             app.state.voice = Remembering(voice or make_voice(s, http, spend), WAITING_WORDS)
             yield
         storage.close()
@@ -84,6 +85,16 @@ def create_app(settings: config.Settings | None = None, brain: Brain | None = No
     @app.get("/health")
     def health() -> dict:
         return {"ok": True, "version": VERSION}
+
+    @app.get("/weather", dependencies=[Depends(check_token)])
+    async def weather() -> dict:
+        """The weather at home, for the board's screen. Costs nothing, so it ignores the daily limit."""
+        if app.state.weather is None:
+            raise HTTPException(404, "The home location isn't set")
+        found = await app.state.weather.get()
+        if found is None:
+            raise HTTPException(503, "No weather right now")
+        return found
 
     @app.post("/chat", dependencies=[Depends(check_token)])
     async def chat(body: ChatIn, later: BackgroundTasks) -> ChatOut:

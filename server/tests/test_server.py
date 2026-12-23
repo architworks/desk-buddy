@@ -270,6 +270,22 @@ def test_an_old_board_is_told(server):
         assert ws.receive_json()["code"] == "wrong_protocol"
 
 
+def test_weather_for_the_screen(server):
+    assert server.get("/weather").status_code in (401, 403)
+    assert server.get("/weather", headers=RIGHT).status_code == 404  # no home in these settings
+
+    class Weather:
+        found = {"updated": 1}
+
+        async def get(self):
+            return self.found
+    server.app.state.weather = Weather()
+    server.app.state.spend.daily_limit = 0  # it's free, so it still works
+    assert server.get("/weather", headers=RIGHT).json() == {"updated": 1}
+    Weather.found = None
+    assert server.get("/weather", headers=RIGHT).status_code == 503
+
+
 def test_typing(server):
     answer = server.post("/chat", json={"message": "hi"}, headers=RIGHT)
     assert answer.json()["text"] == "It is sunny. Enjoy it!"

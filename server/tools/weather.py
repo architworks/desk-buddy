@@ -1,5 +1,7 @@
 """Weather from Open-Meteo. Free for personal use, with no key."""
 
+import logging
+import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -20,6 +22,19 @@ SKY = {
     86: "heavy snow showers", 95: "thunderstorms", 96: "thunderstorms with hail",
     97: "heavy thunderstorms", 99: "thunderstorms with heavy hail",
 }
+
+# The same in a few kinds, one picture each on the screen
+KINDS = {
+    "clear": (0, 1), "partly_cloudy": (2,), "cloudy": (3,), "fog": (45, 48), "drizzle": (51, 53, 55, 56, 57),
+    "rain": (61, 63, 65, 66, 67, 80, 81, 82), "snow": (71, 73, 75, 77, 85, 86), "storm": (95, 96, 97, 99),
+}
+KIND = {code: kind for kind, codes in KINDS.items() for code in codes}
+
+HOURS_SHOWN = 14
+DAYS_SHOWN = 5
+FRESH = 10 * 60  # seconds before asking again
+
+log = logging.getLogger("uvicorn.error")
 
 
 def which_day(day: str, today: date) -> date | None:
@@ -83,3 +98,67 @@ def weather_tool(http: httpx.AsyncClient, home: tuple[float, float] | None, time
         return ", ".join(parts)
 
     return get_weather
+
+
+class HomeWeather:
+    """The weather at home for the screen: now, the coming hours and the coming days. No model is involved."""
+
+    def __init__(self, http: httpx.AsyncClient, home: tuple[float, float], timezone: ZoneInfo):
+        self.http = http
+        self.home = home
+        self.timezone = timezone
+        self.last: dict | None = None
+
+    async def get(self) -> dict | None:
+        """The last weather it could get, which says how old it is. None if there never was any."""
+        if self.last and time.time() - self.last["updated"] < FRESH:
+            return self.last
+        try:
+            self.last = await self.look_up()
+        except (httpx.HTTPError, KeyError, ValueError) as error:
+            log.error("The weather for the screen failed: %s", type(error).__name__)
+        return self.last
+
+    async def look_up(self) -> dict:
+        lat, lon = self.home
+        answer = await self.http.get(FORECAST, params={
+            "latitude": lat, "longitude": lon, "timezone": str(self.timezone),
+            "forecast_days": DAYS_SHOWN, "forecast_hours": HOURS_SHOWN,
+            "current": "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day",
+            "hourly": "temperature_2m,precipitation_probability,weather_code,is_day",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset",
+        })
+        answer.raise_for_status()
+        data = answer.json()
+        now = data["current"]
+        return {
+            "updated": int(time.time()),
+            "now": {
+                "temp": whole(now["temperature_2m"]), "feels": whole(now["apparent_temperature"]),
+                "humidity": whole(now["relative_humidity_2m"]), "wind": whole(now["wind_speed_10m"]),
+                "sky": KIND.get(now["weather_code"], "cloudy"), "words": SKY.get(now["weather_code"], ""),
+                "daylight": bool(now["is_day"]),
+            },
+            "hours": [{
+                "time": self.seconds(hour["time"]), "temp": whole(hour["temperature_2m"]),
+                "rain": whole(hour["precipitation_probability"]), "sky": KIND.get(hour["weather_code"], "cloudy"),
+                "daylight": bool(hour["is_day"]),
+            } for hour in rows(data["hourly"])],
+            "days": [{
+                "date": day["time"], "high": whole(day["temperature_2m_max"]), "low": whole(day["temperature_2m_min"]),
+                "rain": whole(day["precipitation_probability_max"]), "sky": KIND.get(day["weather_code"], "cloudy"),
+                "sunrise": self.seconds(day["sunrise"]), "sunset": self.seconds(day["sunset"]),
+            } for day in rows(data["daily"])],
+        }
+
+    def seconds(self, local: str) -> int:
+        """Open-Meteo gives local times, such as 2026-12-23T06:58. The board counts in seconds since 1970."""
+        return int(datetime.fromisoformat(local).replace(tzinfo=self.timezone).timestamp())
+
+
+def whole(number: float | None) -> int | None:
+    return None if number is None else round(number)
+
+
+def rows(columns: dict[str, list]) -> list[dict]:
+    return [dict(zip(columns, values)) for values in zip(*columns.values())]

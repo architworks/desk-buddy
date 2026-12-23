@@ -5,7 +5,7 @@ and the server sends back a mood, words and a voice.
 
 | File | Its job |
 |---|---|
-| `app.py` | The front door: `/ws` for the board, `/chat` for typing, `/health` |
+| `app.py` | The front door: `/ws` for the board, `/weather` for its screen, `/chat` for typing, `/health` |
 | `session.py` | One conversation with the board: recording, answering, interrupting |
 | `live_session.py` | The same, answered by Gemini Live 1 |
 | `live.py` | Gemini Live 1: hears, uses tools and speaks. The only file that knows about the Live API |

@@ -27,6 +27,29 @@ The server answers:
 `time` is in seconds since 1970. `clock_rule` is the time zone in the short form that C understands, including when the clocks change. It may be empty. If the versions differ, the server also sends
 the error `wrong_protocol` and closes the connection.
 
+## Weather for the screen
+
+This one is a plain request, not part of a conversation. The board asks for it by itself, about every 15 minutes, with
+the same `Authorization` header: `GET /weather`. No model is involved, so it costs nothing.
+
+```json
+{"updated": 1798000000,
+ "now": {"temp": 21, "feels": 20, "humidity": 48, "wind": 9, "sky": "clear", "words": "mostly clear", "daylight": true},
+ "hours": [{"time": 1797996600, "temp": 20, "rain": 10, "sky": "partly_cloudy", "daylight": false}],
+ "days": [{"date": "2026-12-23", "high": 24, "low": 12, "rain": 10, "sky": "rain", "sunrise": 1797990000, "sunset": 1798028000}]}
+```
+
+There are 14 `hours`, and `hours[0]` is the hour we're in, so its `time` is in the past. There are 5 `days`, and
+`days[0]` is today. Temperatures are in °C, wind in km/h, and `rain` is the chance of rain or snow in percent. `updated`,
+`time`, `sunrise` and `sunset` are in seconds since 1970. A number can be `null` if it isn't known.
+
+`sky` is one of `clear`, `partly_cloudy`, `cloudy`, `fog`, `drizzle`, `rain`, `snow` and `storm`. `words` says it more
+exactly.
+
+The server asks for new weather at most every 10 minutes. If it can't get any, it sends the last weather again, so look at
+`updated` before showing it as current. Status 503 means it hasn't had any weather since it started, 404 that the home
+location isn't set, and 401 a wrong token.
+
 ## Turns
 
 A turn is one question and its answer. The board numbers its turns from 1 to

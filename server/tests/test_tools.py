@@ -1,18 +1,20 @@
 import asyncio
 import json
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
 from conftest import UTC
 
 import spend as money
+from tools import weather
 from tools.calculator import calculate
 from tools.clock import clock_rule, time_elsewhere
 from tools.search import search_tool
 from tools.volume import volume_tool
 from tools.timers import timer_tools
-from tools.weather import weather_tool, which_day
+from tools.weather import HomeWeather, weather_tool, which_day
 
 
 @pytest.mark.parametrize("sum, answer", [
@@ -70,6 +72,47 @@ def test_weather():
 
 def test_weather_without_home():
     assert "isn't set" in asyncio.run(weather_tool(web(forecast), None, UTC)())
+
+
+def home_forecast(request):
+    return httpx.Response(200, json={
+        "current": {"time": "2026-12-23T19:30", "interval": 900, "temperature_2m": 21.4, "apparent_temperature": 20.6,
+                    "relative_humidity_2m": 48, "wind_speed_10m": 9.2, "weather_code": 1, "is_day": 0},
+        "hourly": {"time": ["2026-12-23T19:00", "2026-12-23T20:00"], "temperature_2m": [21.4, -0.4],
+                   "precipitation_probability": [10, None], "weather_code": [81, 95], "is_day": [0, 0]},
+        "daily": {"time": ["2026-12-23"], "weather_code": [45], "temperature_2m_max": [24.1],
+                  "temperature_2m_min": [12.2], "precipitation_probability_max": [10],
+                  "sunrise": ["2026-12-23T07:00"], "sunset": ["2026-12-23T18:00"]},
+    })
+
+
+def test_weather_for_the_screen():
+    found = asyncio.run(HomeWeather(web(home_forecast), (1, 2), ZoneInfo("Asia/Kolkata")).get())
+    assert found["now"] == {"temp": 21, "feels": 21, "humidity": 48, "wind": 9, "sky": "clear",
+                            "words": "mostly clear", "daylight": False}
+    assert [hour["sky"] for hour in found["hours"]] == ["rain", "storm"] and found["hours"][1]["rain"] is None
+    day = found["days"][0]
+    assert day["date"] == "2026-12-23" and day["sky"] == "fog" and day["sunset"] - day["sunrise"] == 11 * 3600
+    assert datetime.fromtimestamp(day["sunrise"], UTC).strftime("%H:%M") == "01:30"
+    assert set(weather.KIND) == set(weather.SKY)
+
+
+def test_weather_for_the_screen_survives_an_outage(monkeypatch):
+    asked = []
+
+    def flaky(request):
+        asked.append(1)
+        return home_forecast(request) if len(asked) == 1 else httpx.Response(500)
+    home, now = HomeWeather(web(flaky), (1, 2), UTC), [1798000000]
+    monkeypatch.setattr(weather.time, "time", lambda: now[0])
+    first = asyncio.run(home.get())
+    assert asyncio.run(home.get()) is first and len(asked) == 1  # still fresh
+    now[0] += weather.FRESH
+    assert asyncio.run(home.get()) is first and len(asked) == 2
+
+
+def test_no_weather_at_all():
+    assert asyncio.run(HomeWeather(web(lambda r: httpx.Response(500)), (1, 2), UTC).get()) is None
 
 
 def test_search(spend):
