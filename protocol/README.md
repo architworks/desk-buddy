@@ -52,6 +52,8 @@ The server asks for new weather at most every 10 minutes. If it can't get any, i
 `updated` before showing it as current. Status 503 means it hasn't had any weather since it started, 404 that the home
 location isn't set, and 401 a wrong token.
 
+The board also sets its clock by the `Date` header of the answer, until the internet's time servers reply.
+
 ## Turns
 
 A turn is one question and its answer. The board numbers its turns from 1 to
@@ -116,4 +118,5 @@ Error codes: `daily_limit`, `model_down`, `voice_down`, `not_understood`,
 `screen.show` opens a page once Buddy has finished talking, and the board closes it again by itself after a while.
 `home` closes it at once.
 
-A timer or alarm is described as `{id, kind, label, rings_at, seconds_left}`.
+A timer or alarm is described as `{id, kind, label, rings_at, seconds_left}`. An alarm that is switched off also has
+`"on": false`.
