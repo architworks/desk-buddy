@@ -21,6 +21,7 @@
 #define HOLD_TIME   0.6f    // seconds
 #define SWIPE_FAR   50      // pixels: 8 mm on this screen
 #define TAP_WOBBLE  15      // a finger never lands perfectly still
+#define TURN_FAR    14      // going back this far is a turn
 
 static const char *TAG = "touch";
 static i2c_master_dev_handle_t chip;
@@ -81,36 +82,53 @@ static bool finger(int *x, int *y)
     return true;
 }
 
+bool touch_works(void) { return chip != NULL; }
+
 touch_t touch_check(float dt)
 {
-    static bool was_down, reported;          // each finger gives one gesture at most
-    static int x0, y0;                       // where it landed
+    static touch_t t;
+    static bool was_down, held_long;
     static float held;                       // for how long
+    static int far_x, way;                   // the furthest it got this way: 1 = right, -1 = left
 
-    touch_t none = { NO_TOUCH, 0, 0 };
+    t.gesture = NO_TOUCH;
     int x, y;
-    if (!finger(&x, &y)) {
-        bool tap = was_down && !reported;    // it left without swiping or holding
+    t.down = finger(&x, &y);
+    if (!t.down) {
+        if (was_down && !held_long && !t.turns) {
+            int dx = t.now_x - t.x, dy = t.now_y - t.y;
+            if (abs(dx) >= SWIPE_FAR && abs(dx) > abs(dy))  t.gesture = dx > 0 ? SWIPE_RIGHT : SWIPE_LEFT;
+            else if (abs(dy) >= SWIPE_FAR)                  t.gesture = dy > 0 ? SWIPE_DOWN : SWIPE_UP;
+            else if (abs(dx) <= TAP_WOBBLE && abs(dy) <= TAP_WOBBLE) t.gesture = TAP;
+        }
         was_down = false;
-        return tap ? (touch_t){ TAP, x0, y0 } : none;
+        return t;
     }
+    t.now_x = x;
+    t.now_y = y;
     if (!was_down) {
-        was_down = true;
-        reported = false;
-        x0 = x;
-        y0 = y;
+        t.x = far_x = x;
+        t.y = y;
+        t.turns = way = 0;
         held = 0;
-        return none;
+        held_long = false;
+        was_down = true;
+        return t;
     }
-    held += dt;
-    if (reported) return none;
 
-    int dx = x - x0, dy = y - y0;
-    gesture_t g = NO_TOUCH;
-    if (abs(dx) >= SWIPE_FAR && abs(dx) > abs(dy))  g = dx > 0 ? SWIPE_RIGHT : SWIPE_LEFT;
-    else if (abs(dy) >= SWIPE_FAR)                  g = dy > 0 ? SWIPE_DOWN : SWIPE_UP;
-    else if (held > HOLD_TIME && abs(dx) <= TAP_WOBBLE && abs(dy) <= TAP_WOBBLE) g = HOLD;
-    if (g == NO_TOUCH) return none;
-    reported = true;
-    return (touch_t){ g, x0, y0 };
+    if ((way >= 0 && x < far_x - TURN_FAR) || (way <= 0 && x > far_x + TURN_FAR)) {
+        int new_way = x < far_x ? -1 : 1;
+        if (way && new_way != way) t.turns++;
+        way = new_way;
+        far_x = x;
+    } else if ((way > 0 && x > far_x) || (way < 0 && x < far_x)) {
+        far_x = x;
+    }
+
+    held += dt;
+    if (!held_long && held > HOLD_TIME && !t.turns && abs(x - t.x) <= TAP_WOBBLE && abs(y - t.y) <= TAP_WOBBLE) {
+        held_long = true;
+        t.gesture = HOLD;
+    }
+    return t;
 }

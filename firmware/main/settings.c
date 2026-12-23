@@ -34,6 +34,13 @@ void settings_load(void)
     int32_t volume = 60;
     nvs_get_i32(store, "volume", &volume);
     settings.volume = volume;
+    int32_t brightness = 100, mic_off = 0, words_only = 0;
+    nvs_get_i32(store, "brightness", &brightness);
+    nvs_get_i32(store, "mic_off", &mic_off);
+    nvs_get_i32(store, "words_only", &words_only);
+    settings.brightness = brightness < 10 ? 10 : brightness > 100 ? 100 : brightness;
+    settings.mic_off = mic_off;
+    settings.words_only = words_only;
 }
 
 void settings_save(void)
@@ -44,6 +51,9 @@ void settings_save(void)
     ESP_ERROR_CHECK(nvs_set_str(store, "token", settings.token));
     ESP_ERROR_CHECK(nvs_set_str(store, "clock_rule", settings.clock_rule));
     ESP_ERROR_CHECK(nvs_set_i32(store, "volume", settings.volume));
+    ESP_ERROR_CHECK(nvs_set_i32(store, "brightness", settings.brightness));
+    ESP_ERROR_CHECK(nvs_set_i32(store, "mic_off", settings.mic_off));
+    ESP_ERROR_CHECK(nvs_set_i32(store, "words_only", settings.words_only));
     ESP_ERROR_CHECK(nvs_commit(store));
 }
 

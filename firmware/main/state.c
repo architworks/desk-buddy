@@ -29,6 +29,7 @@
 #define NOTICE_TIME   5000         // how long a problem stays on the screen
 #define GOOD_NEWS_TIME 3000
 #define RING_TIME    60000
+#define LATER          300         // seconds, for "+5 min"
 #define PAGE_TIME    25000         // how long a page about the weather or timers stays open
 
 #define QUIETEST 10                // percent
@@ -42,6 +43,7 @@ static const char *TAG = "state";
 static QueueHandle_t notes;
 static state_t state = WAITING;
 static int turn;                   // the question we're on
+static bool words_come;            // the server sends the words of this answer one by one
 static bool followup;              // it came without "Hey Buddy"
 static bool listen_after;          // the server wants to hear a follow-up
 static mood_t mood = MOOD_CONTENT; // of the last answer. It stays on until the next one, or the conversation ends.
@@ -125,6 +127,13 @@ static void tell(const char *type, const char *reason)
 
 static void question(const char *reason)
 {
+    if (settings.mic_off) {
+        speaker_stop();
+        wait_for_wake();
+        open_page(NO_PAGE);
+        tell_you(MOOD_CONFUSED, "My mic is off.\nSwipe down to turn it on.", NOTICE_TIME);
+        return;
+    }
     if (!wifi_is_up()) {
         notice(MOOD_CONFUSED, "I can't find\nthe Wi-Fi");
         return;
@@ -139,6 +148,7 @@ static void question(const char *reason)
     go(LISTENING, followup ? mood : MOOD_LISTENING);
     mood = MOOD_CONTENT;           // in case the answer comes without one
     show_said(NULL);
+    words_come = false;
     show_no_card();
     open_page(NO_PAGE);
 }
@@ -307,7 +317,10 @@ static void on_message(const char *text)
             go(SPEAKING, mood);
         }
     } else if (strcmp(type, "reply.text") == 0) {
-        if (answering) show_said(text_of(m, "text"));
+        // An older server sends only this: whole sentences
+        if (answering && !words_come) { show_said(text_of(m, "text")); show_said(" "); }
+    } else if (strcmp(type, "reply.words") == 0) {
+        if (answering) { words_come = true; show_said(text_of(m, "text")); }
     } else if (strcmp(type, "weather") == 0) {
         if (answering) weather_card(m);
     } else if (strcmp(type, "reply.end") == 0) {
@@ -324,6 +337,29 @@ static void handle(const item_t *item)
 {
     if (state == SETUP) return;    // a restart ends setup
     switch (item->note) {
+    case NOTE_STOP:
+        if (state == RINGING) stop_ringing();
+        else if (state != WAITING) { speaker_stop(); wait_for_wake(); }
+        break;
+    case NOTE_LATER:
+        if (state != RINGING) break;
+        timers_start(LATER, ring.label[0] ? ring.label : ring.alarm ? "Alarm" : "");
+        stop_ringing();
+        break;
+    case NOTE_PAGE:
+        open_page(item->number);
+        break;
+    case NOTE_BUSY:
+        page_over = now() + PAGE_TIME;
+        break;
+    case NOTE_MORE_TIME:    timers_add(item->number, 60); break;
+    case NOTE_CANCEL_TIMER: timers_remove(item->number); break;
+    case NOTE_SWITCH_ALARM: timers_switch(item->number); break;
+    case NOTE_STOPWATCH:    timers_stopwatch_tap(); break;
+    case NOTE_SETTINGS:     settings_save(); break;
+    case NOTE_TALK:
+        if (state == WAITING) question("wake");
+        break;
     case NOTE_WAKE:
     case NOTE_BUTTON:
         if (state == RINGING) stop_ringing();
@@ -439,6 +475,8 @@ static void state_task(void *unused)
     }
 }
 
+static void *in_psram(size_t size) { return heap_caps_malloc(size, MALLOC_CAP_SPIRAM); }
+
 void state_start(void)
 {
     notes = xQueueCreate(32, sizeof(item_t));
@@ -446,6 +484,9 @@ void state_start(void)
     setenv("TZ", settings.clock_rule[0] ? settings.clock_rule : "UTC0", 1);
     tzset();
     ESP_LOGI(TAG, "Started, reset reason %d", esp_reset_reason());   // see esp_reset_reason_t
+    // Reading a message takes many small pieces of memory. There is plenty in PSRAM.
+    cJSON_Hooks hooks = { .malloc_fn = in_psram, .free_fn = free };
+    cJSON_InitHooks(&hooks);
     timers_init();
     weather_init();
     speaker_init();

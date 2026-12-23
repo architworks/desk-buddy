@@ -1,6 +1,7 @@
 #include "sky.h"
 #include <math.h>
 #include <stdint.h>
+#include "esp_attr.h"
 #include "draw.h"
 #include "icons.h"
 
@@ -136,7 +137,7 @@ void sky_paint(float hour, float sunrise, float sunset, float wet, float light)
     draw_to_backdrop(false);
 
     // 3. The hills, in front of the sun
-    static float far[SCREEN_W], near[SCREEN_W];
+    EXT_RAM_BSS_ATTR static float far[SCREEN_W], near[SCREEN_W];
     if (far[0] == 0) {
         hill_heights(&FAR, far);
         hill_heights(&NEAR, near);

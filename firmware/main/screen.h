@@ -11,6 +11,7 @@
 extern uint16_t picture[SCREEN_H][SCREEN_W];
 
 void screen_init(void);
+void screen_brightness(int percent);
 
 // The picture is split into tiles, and only tiles that changed are sent.
 #define TILE_W 32      // 32 pixels are 64 bytes: one block of the PSRAM's cache

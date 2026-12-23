@@ -73,6 +73,81 @@ void icon_bell(float x, float y, float size, colour_t c, float strength)
     done();
 }
 
+void icon_volume(float x, float y, float size, colour_t c, float strength)
+{
+    static const dot_t BOX[] = { { -10, -3.5f }, { -6.5f, -3.5f }, { -1.5f, -8 }, { -1.5f, 8 }, { -6.5f, 3.5f }, { -10, 3.5f } };
+    place(x, y, size);
+    draw_solid(BOX, 6, 1, c, strength);
+    for (int wave = 0; wave < 2; wave++) {
+        dot_t p[9];
+        for (int i = 0; i < 9; i++) {
+            float a = (i / 8.0f - 0.5f) * 1.6f, r = wave ? 10.5f : 5.6f;
+            p[i] = (dot_t){ -1 + cosf(a) * r, sinf(a) * r };
+        }
+        draw_path(p, 9, false, 1, c, strength);
+    }
+    done();
+}
+
+void icon_mic(float x, float y, float size, colour_t c, float strength)
+{
+    dot_t body[18], stand[13];
+    for (int i = 0; i < 9; i++) {
+        float a = PI * i / 8;
+        body[i] = (dot_t){ -cosf(a) * 3.5f, -6.5f - sinf(a) * 3.5f };
+        body[9 + i] = (dot_t){ cosf(a) * 3.5f, -1 + sinf(a) * 3.5f };
+    }
+    for (int i = 0; i < 13; i++) stand[i] = (dot_t){ -cosf(PI * i / 12) * 7.5f, -1.5f + sinf(PI * i / 12) * 7.5f };
+    place(x, y, size);
+    draw_path(body, 18, true, 1, c, strength);
+    draw_path(stand, 13, false, 1, c, strength);
+    draw_line(0, 6, 0, 10, 1, c, strength);
+    done();
+}
+
+void icon_mic_off(float x, float y, float size, colour_t c, float strength)
+{
+    icon_mic(x, y, size, c, strength);
+    place(x, y, size);
+    draw_line(-9, -9, 9, 10, 1, c, strength);
+    done();
+}
+
+void icon_words(float x, float y, float size, colour_t c, float strength)
+{
+    static const dot_t BUBBLE[] = { { -10, -8.5f }, { 10, -8.5f }, { 10, 5 }, { 0, 5 }, { -5, 9.5f }, { -5, 5 }, { -10, 5 } };
+    place(x, y, size);
+    draw_path(BUBBLE, 7, true, 1, c, strength);
+    draw_line(-5, -3.5f, 5, -3.5f, 1, c, strength);
+    draw_line(-5, 0.5f, 2, 0.5f, 1, c, strength);
+    done();
+}
+
+void icon_cross(float x, float y, float size, colour_t c, float strength)
+{
+    static const dot_t A[] = { { -6, -6 }, { 6, 6 } }, B[] = { { 6, -6 }, { -6, 6 } };
+    place(x, y, size);
+    draw_path(A, 2, false, 1, c, strength);
+    draw_path(B, 2, false, 1, c, strength);
+    done();
+}
+
+void icon_play(float x, float y, float size, colour_t c, float strength)
+{
+    static const dot_t P[] = { { -4, -7 }, { 7, 0 }, { -4, 7 } };
+    place(x, y, size);
+    draw_solid(P, 3, 1, c, strength);
+    done();
+}
+
+void icon_pause(float x, float y, float size, colour_t c, float strength)
+{
+    place(x, y, size);
+    draw_line(-4, -6, -4, 6, 2, c, strength);
+    draw_line(4, -6, 4, 6, 2, c, strength);
+    done();
+}
+
 static void drops(int kind, float strength)             // 0 = rain, 1 = snow, 2 = lightning
 {
     if (kind == 2) {

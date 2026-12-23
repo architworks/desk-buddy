@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 #include "link.h"
 #include "model_path.h"
+#include "settings.h"
 #include "state.h"
 
 // Same wiring as mic_test
@@ -95,6 +96,7 @@ static void feed_task(void *unused)
 #if CONFIG_BUDDY_TEST_MIC
         test_recording(samples, count);
 #endif
+        if (settings.mic_off) memset(samples, 0, count * 2);     // from here on, nobody hears anything
         int64_t sum = 0;
         for (int i = 0; i < count; i++) sum += abs(samples[i]);
         // Ears hear steps, not amounts: from 100 (a quiet room) to 6,000 (talking up close)

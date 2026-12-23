@@ -13,7 +13,7 @@ typedef enum {
 
 void show_scene(scene_t scene, mood_t mood);
 
-void show_said(const char *sentence);        // one more sentence of the answer. NULL = forget them all
+void show_said(const char *words);           // the next few words of the answer, spaces included. NULL = forget them all
 void show_notice(const char *text);          // for SCENE_NOTICE. \n starts a new line
 void show_ringing(const char *title);
 

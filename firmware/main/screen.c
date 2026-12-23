@@ -2,7 +2,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include "esp_attr.h"
-#include "driver/gpio.h"
+#include "driver/ledc.h"
 #include "driver/spi_master.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
@@ -40,6 +40,22 @@ static esp_lcd_panel_io_handle_t io;
 static esp_lcd_panel_handle_t panel;
 static SemaphoreHandle_t full, empty;                  // is there something in the outbox?
 
+// The backlight is either on or off. Switching it 20,000 times a second, and
+// changing how long it stays on each time, looks like more or less light.
+static volatile int wanted_light = 100, light_now;
+
+static void light(void)
+{
+    int percent = wanted_light;
+    if (percent == light_now) return;
+    light_now = percent;
+    uint32_t duty = 1023 * percent * percent / 10000;  // eyes notice small steps more in the dark
+    ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, duty < 8 ? 8 : duty);
+    ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+
+void screen_brightness(int percent) { wanted_light = percent; }
+
 static void send_task(void *unused)
 {
     while (1) {
@@ -51,7 +67,7 @@ static void send_task(void *unused)
         // draw_bitmap returns while pixels are still being sent. The driver sends a
         // command only once they have all gone, so an empty command makes us wait.
         ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(io, LCD_NOP, NULL, 0));
-        gpio_set_level(PIN_BLK, 1);                    // light on once there is something to see
+        light();                                       // now there is something to see
         xSemaphoreGive(empty);
     }
 }
@@ -59,9 +75,22 @@ static void send_task(void *unused)
 void screen_init(void)
 {
     // 1. Backlight off for now
-    gpio_config_t bl = { .pin_bit_mask = 1ULL << PIN_BLK, .mode = GPIO_MODE_OUTPUT };
-    ESP_ERROR_CHECK(gpio_config(&bl));
-    gpio_set_level(PIN_BLK, 0);
+    ledc_timer_config_t timer = {
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .duty_resolution = LEDC_TIMER_10_BIT,
+        .timer_num = LEDC_TIMER_0,
+        .freq_hz = 20000,
+        .clk_cfg = LEDC_AUTO_CLK,
+    };
+    ESP_ERROR_CHECK(ledc_timer_config(&timer));
+    ledc_channel_config_t backlight = {
+        .gpio_num = PIN_BLK,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .channel = LEDC_CHANNEL_0,
+        .timer_sel = LEDC_TIMER_0,
+        .duty = 0,
+    };
+    ESP_ERROR_CHECK(ledc_channel_config(&backlight));
 
     // 2. The SPI bus
     spi_bus_config_t bus = {

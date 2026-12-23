@@ -10,6 +10,9 @@ typedef struct {
     char token[128];       // proves to the server that we are the buddy
     char clock_rule[48];   // the time zone, in the short form C understands
     int volume;            // 0 to 100
+    int brightness;        // 10 to 100
+    bool mic_off;
+    bool words_only;       // answers appear on the screen, without the sound
 } settings_t;
 
 extern settings_t settings;

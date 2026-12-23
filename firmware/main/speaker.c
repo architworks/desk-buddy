@@ -51,17 +51,18 @@ static float chime_sample(int i)
     return 0.3f * fade_in * expf(-since * 25) * sinf(2 * (float)M_PI * note * since);
 }
 
-static void play(const int16_t *in, int count)
+static void play(const int16_t *in, int count, bool speech)
 {
     static int16_t out[CHUNK * 2];                          // left, right, left, right...
     float volume = settings.volume / 100.0f;
+    if (speech && settings.words_only) volume = 0;          // timers still ring
     volume = volume * volume * LOUDEST;                     // ears hear in steps, not in straight lines
     int64_t sum = 0;
     for (int i = 0; i < count; i++) {
         out[2 * i] = out[2 * i + 1] = in[i] * volume;
         sum += abs(in[i]);
     }
-    loudness = fminf((float)sum / count / 5000, 1);
+    loudness = volume > 0 ? fminf((float)sum / count / 5000, 1) : 0;
     size_t written;
     i2s_channel_write(tx, out, count * 4, &written, portMAX_DELAY);
 }
@@ -83,7 +84,7 @@ static void speaker_task(void *unused)
         if (playing && waiting >= 2) {
             size_t want = waiting < sizeof(samples) ? waiting & ~1 : sizeof(samples);
             int count = xStreamBufferReceive(queue, samples, want, 0) / 2;
-            play(samples, count);
+            play(samples, count, true);
             played += count;
             continue;
         }
@@ -98,11 +99,11 @@ static void speaker_task(void *unused)
             if (!stopping) state_post(NOTE_PLAYED, turn);
         } else if (chiming) {
             for (int i = 0; i < CHUNK; i++) samples[i] = 32767 * chime_sample(chime_at++);
-            play(samples, CHUNK);
+            play(samples, CHUNK, false);
             if (chime_at >= CHIME) { chiming = false; chime_at = 0; }
         } else if (ringing) {
             for (int i = 0; i < CHUNK; i++) samples[i] = 32767 * ring_sample(ring_at++);
-            play(samples, CHUNK);
+            play(samples, CHUNK, false);
         } else {
             ring_at = chime_at = 0;
             vTaskDelay(pdMS_TO_TICKS(10));

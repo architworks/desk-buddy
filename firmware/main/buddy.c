@@ -50,6 +50,7 @@ void app_main(void)
     button_init();
     ui_init();
     settings_load();
+    screen_brightness(settings.brightness);
     state_start();
 
     int64_t last = esp_timer_get_time(), report = last;   // microseconds since power-on
@@ -61,8 +62,8 @@ void app_main(void)
         last = now;
         button_check(real_dt);
         touch_t touch = touch_check(real_dt);
-        if (touch.gesture != NO_TOUCH)        // nothing uses these yet
-            ESP_LOGI(TAG, "Gesture %d at %d, %d", touch.gesture, touch.x, touch.y);
+        if (touch.gesture != NO_TOUCH) ESP_LOGI(TAG, "Gesture %d at %d, %d", touch.gesture, touch.x, touch.y);
+        ui_touch(&touch, real_dt);
 
         ui_frame(real_dt > 0.08f ? 0.08f : real_dt);      // after a hiccup, don't jump
         vTaskDelay(1);                        // let quieter tasks on this core have a turn

@@ -31,7 +31,7 @@ The messages to and from the server are described in `../protocol/README.md`.
 | `text.c`, `font.c` | Words on the screen. `tools/make_font.py` makes `font.c` |
 | `face.c`, `moods.c`, `shapes.c`, `props.c` | The face, its moods and its extras |
 | `draw.c`, `screen.c` | Lines and shapes at any size, and sending what changed to the screen |
-| `touch.c` | Taps, holds and swipes |
+| `touch.c`, `controls.c` | Taps, holds and swipes, and the page with volume, brightness and the microphone |
 
 ## Build and flash
 
@@ -68,6 +68,20 @@ This replaces everything saved on the board, including alarms.
 
 The Wi-Fi password and the token are stored on the board unencrypted, so anyone
 holding it could read them.
+
+## What fingers do
+
+| On | Do | What happens |
+|---|---|---|
+| Home | Tap his face | He listens. Tap again to stop him |
+| Home | Rub his face | He likes it |
+| Home | Swipe left, or tap the weather | The weather page |
+| Home | Swipe right, or tap the alarm or timer | Timers, alarms and the stopwatch |
+| Home | Swipe down | Volume, brightness, microphone and words only. Swipe up to close |
+| A page | Tap his small face | Back home |
+| Ringing | Tap | Stop, or ring again in five minutes |
+
+Without the touch wires, everything else still works.
 
 ## Looking at every screen
 

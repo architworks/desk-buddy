@@ -337,8 +337,10 @@ typedef struct {
     // out once per row and not once per pixel
     float row;
     float py[MOST_DOTS], py_dy[MOST_DOTS];
-    float gap2[MOST_DOTS];            // this piece is at least this far from the row, squared
-    int last;                         // the nearest piece to the last pixel: likely the nearest again
+    // Only pieces within reach of the row can matter. Further away than that, we
+    // only need to know that it's far.
+    float reach;
+    int near[MOST_DOTS], near_count;
     int crossings;
     float cross_x[MOST_DOTS];              // where this row crosses the outline
 } placed_t;
@@ -352,7 +354,7 @@ static void place(placed_t *l, const dot_t *points, int count, bool closed,
     l->pen = pen;
     l->row = -1e9f;
     l->count = 0;
-    l->last = 0;
+    l->reach = pen + 16;
 
     for (int i = 0; i < count; i++) {
         dot_t at = on_screen(cx + points[i].x, cy + points[i].y);
@@ -377,13 +379,13 @@ static void place(placed_t *l, const dot_t *points, int count, bool closed,
 static void start_row(placed_t *l, float y)
 {
     l->row = y;
-    l->crossings = 0;
+    l->crossings = l->near_count = 0;
     for (int i = 0; i < l->count; i++) {
         l->py[i] = y - l->y[i];
         l->py_dy[i] = l->py[i] * l->dy[i];
         float other = l->py[i] - l->dy[i];             // the same, for its other end
         float gap = l->py[i] * other <= 0 ? 0 : smaller(fabsf(l->py[i]), fabsf(other));
-        l->gap2[i] = gap * gap;
+        if (gap < l->reach) l->near[l->near_count++] = i;
         int j = i + 1 < l->count ? i + 1 : 0;
         if ((l->y[i] > y) != (l->y[j] > y))
             l->cross_x[l->crossings++] = l->x[i] + l->dx[i] * l->py[i] / l->dy[i];
@@ -402,13 +404,9 @@ static inline float piece_distance2(const placed_t *l, int i, float x)
 static float outline_distance(placed_t *l, float x, float y)
 {
     if (y != l->row) start_row(l, y);
-    float nearest2 = piece_distance2(l, l->last, x);
-    for (int i = 0; i < l->count; i++) {
-        if (l->gap2[i] >= nearest2) continue;          // can't be nearer: skip the maths
-        float d2 = piece_distance2(l, i, x);
-        if (d2 < nearest2) { nearest2 = d2; l->last = i; }
-    }
-    return sqrtf(nearest2);
+    float far2 = l->reach * l->reach, nearest2 = far2;
+    for (int i = 0; i < l->near_count; i++) nearest2 = smaller(nearest2, piece_distance2(l, l->near[i], x));
+    return nearest2 < far2 ? sqrtf(nearest2) : l->reach;
 }
 
 static float path_distance(const void *shape, float x, float y)
@@ -463,6 +461,7 @@ void draw_circle_inside(const loop_t *loop, float cx, float cy, float pen,
     // Usually the eye is wide open and nothing needs cutting off
     dot_t at = on_screen(x, y);
     float sx = at.x, sy = at.y, sr = radius * view.scale;
+    l.reach += sr;                             // so far away has to be exact here
     if (solid_distance(&l, sx, sy) + 2.5f * view.scale < -sr) {
         draw_circle(x, y, radius, c, 1);
         return;
@@ -489,6 +488,7 @@ void draw_mask(const uint8_t *shades, int width, int height, int left, int top, 
     for (int y = y0; y < y1; y++) {
         int i = (y - top) * width + x0 - left;
         for (int x = x0; x < x1; x++, i++) {
+            if (!(i & 1) && !shades[i / 2]) { x++; i++; continue; }     // two empty pixels at once
             int a = amount[i & 1 ? shades[i / 2] & 15 : shades[i / 2] >> 4];
             if (!a) continue;
             uint16_t *p = &canvas[y][x];

@@ -11,20 +11,26 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "acts.h"
+#include "controls.h"
 #include "draw.h"
 #include "ears.h"
 #include "face.h"
 #include "icons.h"
 #include "show.h"
 #include "sky.h"
+#include "settings.h"
 #include "speaker.h"
+#include "state.h"
 #include "text.h"
 
 #define PI 3.14159265f
 
+static const colour_t BLACK = { 0, 0, 0 };
 static const colour_t INK   = { 244, 246, 251 };
 static const colour_t SUN   = { 255, 197, 61 };
 static const colour_t NIGHT = { 159, 178, 207 };
+static const colour_t ROSE  = { 255, 143, 168 };
+static const colour_t BROWN = { 42, 28, 0 };         // words on yellow
 #define FAINT 0.62f              // labels are the same colour, but quieter
 
 static float limit(float v, float low, float high) { return fminf(fmaxf(v, low), high); }
@@ -50,7 +56,7 @@ static picture_t wanted = { .timers = { .seconds = -1 }, .mood = MOOD_IDLE };
 static SemaphoreHandle_t lock;
 
 #define SAID 1600                // letters in the longest answer we can show
-EXT_RAM_BSS_ATTR static char said[SAID];       // the sentences, with \n in between
+EXT_RAM_BSS_ATTR static char said[SAID];
 static int said_version;
 static volatile bool sent_to_sleep;
 
@@ -69,16 +75,15 @@ void show_no_card(void)                     { CHANGE(wanted.card = NO_CARD); }
 
 void show_nap(void) { sent_to_sleep = true; }
 
-void show_said(const char *sentence)
+void show_said(const char *words)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
-    if (!sentence) {
-        said[0] = 0;
-    } else {
+    if (words) {
         size_t used = strlen(said);
-        text_plain(sentence, said + used, SAID - 1 - used);
+        text_plain(words, said + used, SAID - used);
         for (char *c = said + used; *c; c++) if (*c == '\n') *c = ' ';
-        if (said[used]) strcat(said, "\n");
+    } else {
+        said[0] = 0;
     }
     said_version++;
     xSemaphoreGive(lock);
@@ -98,7 +103,7 @@ static spring_t face_x = { 240, 0 }, face_y = { 112, 0 }, face_size = { 1.3f, 0 
 
 // How visible each part is: 0 = gone, 1 = there
 static float rain_seen, umbrella_open;
-static float home_seen, night_seen, bars_seen, words_seen, card_seen, ring_seen, notice_seen, page_seen;
+static float home_seen, night_seen, bars_seen, words_seen, card_seen, ring_seen, notice_seen, page_seen, controls_seen;
 
 static void fade(float *seen, bool on, float dt)
 {
@@ -158,6 +163,13 @@ static bool have_weather(const picture_t *p, int *hours_old)
     return p->weather.updated && p->weather.temp != UNKNOWN && *hours_old < 24;
 }
 
+static time_t next_alarm(const picture_t *p)       // 0 = none
+{
+    for (int i = 0; i < p->timers.alarm_count; i++)
+        if (p->timers.alarms[i].on) return p->timers.alarms[i].at;
+    return 0;
+}
+
 static void draw_home(const picture_t *p, float seen)
 {
     char text[48];
@@ -189,19 +201,26 @@ static void draw_home(const picture_t *p, float seen)
         text_draw(p->wifi ? "No data" : "Offline", x + 34, 300, PX18, LEFT, INK, seen * FAINT);
     }
 
+    if (settings.mic_off) icon_mic_off(30, 28, 0.95f, ROSE, seen);
     if (timing) {
+        bool can_cancel = touch_works() && !p->timers.stopwatch;
+        if (can_cancel) {
+            draw_box(406, 246, 54, 54, 26.9f, INK, seen * 0.12f);
+            icon_cross(433, 273, 1, INK, seen);
+        }
         countdown_text(text, sizeof(text), p->timers.seconds);
         text_draw(text, 322, 276, PX27, LEFT, SUN, seen);
         text_plain(p->timers.stopwatch ? "Stopwatch" : p->timers.label[0] ? p->timers.label : "Timer", text, sizeof(text));
         text[0] = toupper((unsigned char)text[0]);
-        while (text_width(text, PX18) > 150 && strlen(text) > 4) strcpy(text + strlen(text) - 4, "...");
+        while (text_width(text, PX18) > (can_cancel ? 80 : 150) && strlen(text) > 4) strcpy(text + strlen(text) - 4, "...");
         text_draw(text, 322, 300, PX18, LEFT, INK, seen * FAINT);
         return;
     }
-    icon_bell(360, 274, 1.05f, INK, p->timers.alarm_count ? seen : seen * 0.4f);
-    if (p->timers.alarm_count) {
+    time_t next = next_alarm(p);
+    icon_bell(360, 274, 1.05f, INK, next ? seen : seen * 0.4f);
+    if (next) {
         struct tm at;
-        localtime_r(&p->timers.alarms[0].at, &at);
+        localtime_r(&next, &at);
         clock_text(text, sizeof(text), &at);
         text_draw(text, 382, 276, PX27, LEFT, INK, seen);
         day_text(text, sizeof(text), &at);
@@ -217,9 +236,10 @@ static void draw_night(const picture_t *p, float seen)
     char text[16];
     clock_text(text, sizeof(text), &now_tm);
     text_draw(text, 456, 192, PX80, RIGHT, NIGHT, seen);
-    if (!p->timers.alarm_count) return;
+    time_t next = next_alarm(p);
+    if (!next) return;
     struct tm at;
-    localtime_r(&p->timers.alarms[0].at, &at);
+    localtime_r(&next, &at);
     clock_text(text, sizeof(text), &at);
     text_draw(text, 456, 227, PX18, RIGHT, NIGHT, seen * 0.8f);
     icon_bell(456 - text_width(text, PX18) - 18, 221, 0.75f, NIGHT, seen * 0.8f);
@@ -318,46 +338,57 @@ static int fitting(const char *text, int length)
     return fits ? fits : length < 24 ? length : 24;        // one enormous word
 }
 
+// Where the sentence that starts here ends: after its . ! or ?
+static int sentence_end(int at)
+{
+    for (; script[at]; at++)
+        if (strchr(".!?", script[at]) && (script[at + 1] == ' ' || !script[at + 1])) return at + 1;
+    return at;
+}
+
+// Runs again whenever more words arrive. The page on the glass may grow, but
+// what's already on it stays on its line.
 static void make_pages(void)
 {
+    int showing = page_count ? page_now : -1;
+    page_t old = pages[page_now];
     page_count = 0;
     int at = 0;
+    while (script[at] == ' ') at++;
     while (script[at] && page_count < PAGES) {
-        int end = at + strcspn(script + at, "\n");         // each sentence starts a new page
+        int end = sentence_end(at);                        // each sentence starts a new page
         while (at < end && page_count < PAGES) {
+            bool shown = page_count == showing && old.start[0] == at;
             page_t *p = &pages[page_count++];
-            int first = fitting(script + at, end - at), rest = at + first;
+            int first = shown && old.length[1] ? old.length[0] : fitting(script + at, end - at), rest = at + first;
             while (rest < end && script[rest] == ' ') rest++;
             int second = rest < end ? fitting(script + rest, end - rest) : 0;
 
             if (second && rest + second < end) {
                 // It goes on on the next page. Better to turn the page at a comma, if there's one on this line.
-                for (int i = second; i > 8; i--)
+                for (int i = second; i > 8 && !shown; i--)
                     if (strchr(",;:-", script[rest + i - 1])) { second = i; break; }
-            } else if (second && second < first / 2) {
+            } else if (second && second < first / 2 && !shown) {
                 // Two lines of about the same length look better than a long and a short one
-                int half = (end - at) / 2, best = first;
-                for (int i = 1; i < first; i++)
-                    if (script[at + i] == ' ' && i >= half && text_width_of(script + at + i + 1, end - at - i - 1, PX27) <= ROOM) {
-                        best = i;
-                        break;
-                    }
-                first = best;
-                rest = at + first;
-                while (script[rest] == ' ') rest++;
-                second = end - rest;
+                int half = (end - at) / 2;
+                for (int i = half; i < first; i++) {
+                    if (script[at + i] != ' ' || text_width_of(script + at + i + 1, end - at - i - 1, PX27) > ROOM) continue;
+                    first = i;
+                    rest = at + first + 1;
+                    second = end - rest;
+                    break;
+                }
             }
             *p = (page_t){ { at, rest }, { first, second }, second ? rest + second : at + first };
             at = p->end;
-            while (at < end && script[at] == ' ') at++;
+            while (script[at] == ' ') at++;
         }
-        at = end + (script[end] == '\n');
     }
 }
 
 // Nobody tells us when each word is spoken. But we know how much sound has been
 // played, and his voice takes about the same time for every letter.
-#define LETTER 0.078f            // seconds, measured on his own answers
+#define LETTER 0.08f             // seconds, measured on his own answers
 #define LAST_SILENCE 0.3f        // each answer ends with this much
 
 static void follow_the_voice(float dt)
@@ -373,7 +404,9 @@ static void follow_the_voice(float dt)
         for (const char *c = script + (int)spoken; *c; c++) left += isalnum((unsigned char)*c) != 0;
         letter = limit((speaker_waiting() + step - LAST_SILENCE) / fmaxf(left, 1), 0.02f, 0.12f);
     }
-    float letters = step / letter;
+    static float owed;                                     // letters he has said before we knew them
+    if (!spoken) owed = 0;
+    float letters = step / letter + owed;
     while (script[(int)spoken] && letters > 0) {
         if (isalnum((unsigned char)script[(int)spoken])) {
             float part = fminf(letters, (int)spoken + 1 - spoken);
@@ -383,6 +416,7 @@ static void follow_the_voice(float dt)
             spoken = (int)spoken + 1;                      // spaces and commas take no time
         }
     }
+    owed = fminf(letters, 25);
 
     int page = 0;
     while (page < page_count - 1 && spoken >= pages[page].end) page++;
@@ -396,10 +430,13 @@ static void draw_words(float seen)
     const page_t *p = &pages[page_now];
     seen *= limit(page_age * 6, 0, 1);
     int lines = p->length[1] ? 2 : 1;
+    static float line_x[2];                                // more words make a line longer: let it glide, not jump
     for (int line = 0; line < lines; line++) {
         const char *text = script + p->start[line];
         int length = p->length[line];
-        float x = 240 - text_width_of(text, length, PX27) / 2, y = lines == 2 ? 250 + line * 36 : 268;
+        float middle = 240 - text_width_of(text, length, PX27) / 2, y = lines == 2 ? 250 + line * 36 : 268;
+        line_x[line] = page_age < 0.1f || fabsf(line_x[line] - middle) < 0.5f ? middle : line_x[line] + (middle - line_x[line]) * 0.3f;
+        float x = line_x[line];
         for (int i = 0; i < length; ) {
             char word[64];
             int n = 0;
@@ -504,6 +541,12 @@ static void draw_timers_page(const picture_t *p, float seen)
         text[0] = toupper((unsigned char)text[0]);
         while (text_width(text, PX18) > 130 && strlen(text) > 4) strcpy(text + strlen(text) - 4, "...");
         text_draw(text, 120, 162, PX18, CENTRE, INK, seen * FAINT);
+        if (touch_works()) {
+            draw_box(24, 244, 92, 52, 25.9f, INK, seen * 0.12f);
+            text_draw("+1 min", 70, 276, PX18, CENTRE, INK, seen);
+            draw_box(124, 244, 92, 52, 25.9f, INK, seen * 0.12f);
+            text_draw("Cancel", 170, 276, PX18, CENTRE, ROSE, seen);
+        }
     } else {
         text_draw("No timer", 120, 134, PX27, CENTRE, INK, seen);
         text_draw("Ask me for one", 120, 260, PX18, CENTRE, INK, seen * FAINT);
@@ -519,7 +562,12 @@ static void draw_timers_page(const picture_t *p, float seen)
         struct tm at;
         localtime_r(&v->alarms[i].at, &at);
         snprintf(text, sizeof(text), "%d:%02d %s", at.tm_hour % 12 ? at.tm_hour % 12 : 12, at.tm_min, at.tm_hour < 12 ? "am" : "pm");
-        text_draw(text, 264, y + 36, PX27, LEFT, INK, seen);
+        bool on = v->alarms[i].on;
+        text_draw(text, 264, y + 36, PX27, LEFT, INK, on ? seen : seen * FAINT);
+        if (touch_works()) {
+            draw_box(404, y + 22, 52, 30, 14.9f, on ? SUN : INK, on ? seen : seen * 0.2f);
+            draw_circle(on ? 441 : 419, y + 37, 11.5f, on ? BROWN : INK, seen);
+        }
         int days = v->alarms[i].days;
         if (days == 127) strcpy(text, "Every day");
         else if (days == 62) strcpy(text, "Weekdays");
@@ -536,6 +584,7 @@ static void draw_timers_page(const picture_t *p, float seen)
     countdown_text(text, sizeof(text), v->stopwatch_seconds);
     text_draw(text, 264, 258, PX27, LEFT, INK, seen);
     text_draw("Stopwatch", 264, 282, PX18, LEFT, INK, seen * FAINT);
+    if (touch_works()) (v->stopwatch_runs ? icon_pause : icon_play)(431, 260, 1, INK, seen);
 }
 
 // ---- Beside him, and ringing -------------------------------------------
@@ -570,7 +619,14 @@ static void draw_ringing(const picture_t *p, float seen)
 {
     size_e size = text_width(p->title, PX40) < 450 ? PX40 : PX27;
     text_draw(p->title, 240, 206, size, CENTRE, INK, seen);
-    text_draw("Press the button to stop", 240, 262, PX18, CENTRE, INK, seen * FAINT);
+    if (!touch_works()) {
+        text_draw("Press the button to stop", 240, 262, PX18, CENTRE, INK, seen * FAINT);
+        return;
+    }
+    draw_box(24, 238, 278, 60, 29.9f, SUN, seen);
+    text_draw("Stop", 163, 277, PX27, CENTRE, BROWN, seen);
+    draw_box(314, 238, 142, 60, 29.9f, INK, seen * 0.14f);
+    text_draw("+5 min", 385, 274, PX18, CENTRE, INK, seen);
 }
 
 static void draw_notice(const char *text, float seen)
@@ -596,6 +652,81 @@ static void draw_page(const char *text)
 }
 
 // ------------------------------------------------------------------------
+
+// ---- Fingers -----------------------------------------------------------
+
+static bool controls_open;
+static bool touching;            // a finger is on the glass
+static float petted;             // seconds left of enjoying it
+static float awake;              // seconds he stays up at night after a conversation
+
+static bool in(const touch_t *t, int left, int top, int width, int height)
+{
+    return t->x >= left && t->x < left + width && t->y >= top && t->y < top + height;
+}
+
+static void open_page(page_id_t page) { state_post(NOTE_PAGE, page); }
+
+static void touch_timers_page(const picture_t *p, const touch_t *t)
+{
+    const timers_view_t *v = &p->timers;
+    if (v->seconds >= 0 && !v->stopwatch) {
+        if (in(t, 16, 236, 104, 76)) state_post(NOTE_MORE_TIME, v->id);
+        else if (in(t, 120, 236, 104, 76)) state_post(NOTE_CANCEL_TIMER, v->id);
+    }
+    for (int i = 0; i < v->alarm_count; i++)
+        if (in(t, 252, 66 + i * 78, 228, 76)) state_post(NOTE_SWITCH_ALARM, v->alarms[i].id);
+    if (in(t, 252, 222, 228, 98)) state_post(NOTE_STOPWATCH, 0);
+}
+
+void ui_touch(const touch_t *t, float dt)
+{
+    petted = fmaxf(petted - dt, 0);
+    touching = t->down;
+    if (!t->down && !t->gesture && !controls_open) return;
+
+    static picture_t p;
+    CHANGE(p = wanted);
+    if (p.page[0]) return;
+    if (p.scene != SCENE_HOME && !(p.scene == SCENE_FOLLOW_UP && p.open)) {
+        controls_open = false;
+        if (t->gesture != TAP) return;
+        if (p.scene == SCENE_RINGING && in(t, 308, 230, 172, 90)) state_post(NOTE_LATER, 0);
+        else if (p.scene != SCENE_NOTICE) state_post(NOTE_STOP, 0);
+        return;
+    }
+    if (controls_open) {
+        if (controls_touch(t)) controls_open = false;
+        return;
+    }
+    if (p.open && t->down) state_post(NOTE_BUSY, 0);
+    if (!p.open && night_seen > 0.5f) {                    // the first touch only wakes him
+        if (t->gesture) awake = 9;
+        return;
+    }
+    if (!p.open && t->turns && t->y < 230) petted = 1.8f;
+
+    switch (t->gesture) {
+    case SWIPE_LEFT:  open_page(p.open == TIMERS_PAGE ? NO_PAGE : WEATHER_PAGE); break;
+    case SWIPE_RIGHT: open_page(p.open == WEATHER_PAGE ? NO_PAGE : TIMERS_PAGE); break;
+    case SWIPE_DOWN:  open_page(NO_PAGE); controls_open = true; break;
+    case TAP:
+        if (p.open) {
+            if (in(t, 380, 0, 100, 66)) open_page(NO_PAGE);
+            else if (p.open == TIMERS_PAGE) touch_timers_page(&p, t);
+        } else if (t->y < 230) {
+            if (in(t, 90, 0, 300, 230)) state_post(NOTE_TALK, 0);
+        } else if (p.timers.seconds >= 0 && !p.timers.stopwatch && t->x >= 398) {
+            state_post(NOTE_CANCEL_TIMER, p.timers.id);
+        } else if (t->x >= (p.timers.seconds >= 0 ? 312 : 346)) {
+            open_page(TIMERS_PAGE);
+        } else if (t->x >= (p.timers.seconds >= 0 ? 190 : 226)) {
+            open_page(WEATHER_PAGE);
+        }
+        break;
+    default: break;
+    }
+}
 
 #if CONFIG_BUDDY_TOUR
 // Where the time in a frame goes
@@ -696,9 +827,9 @@ void ui_frame(float dt)
     int minute = now_tm.tm_hour * 60 + now_tm.tm_min;
 
     // 1. What kind of moment is it?
-    static float awake;                                    // seconds he stays up after a conversation at night
     bool page = p.open != NO_PAGE && (p.scene == SCENE_HOME || p.scene == SCENE_FOLLOW_UP);
-    if (p.scene != SCENE_HOME || page) awake = 6;
+    bool controls = controls_open && p.scene == SCENE_HOME;
+    if (p.scene != SCENE_HOME || page || controls) awake = fmaxf(awake, 6);
     else awake = fmaxf(awake - dt, 0);
     bool night = clock_set && (minute >= 22 * 60 || minute < p.weather.sunrise - 14);
     bool asleep = p.scene == SCENE_HOME && night && awake <= 0;
@@ -711,10 +842,10 @@ void ui_frame(float dt)
         if (night) awake = 0;
         else if (home && !sunrise && !sunset) acts_start(NAP);
     }
-    act_t act = acts_update(dt, home && !night && !sunrise && !sunset, now_tm.tm_hour);
+    act_t act = acts_update(dt, home && !controls && !petted && !touching && !night && !sunrise && !sunset, now_tm.tm_hour);
 
     mood_t mood = p.mood;
-    if (p.scene == SCENE_HOME) mood = act ? acts_mood() : asleep ? MOOD_ASLEEP : night ? MOOD_SLEEPY : sunrise ? MOOD_CALM : sunset ? MOOD_CONTENT : MOOD_IDLE;
+    if (p.scene == SCENE_HOME) mood = act ? acts_mood() : petted > 0 ? MOOD_CONTENT : asleep ? MOOD_ASLEEP : night ? MOOD_SLEEPY : sunrise ? MOOD_CALM : sunset ? MOOD_CONTENT : MOOD_IDLE;
     static mood_t mood_now = MOOD_IDLE;
     if (mood != mood_now) face_set_mood(mood_now = mood);
 
@@ -753,6 +884,7 @@ void ui_frame(float dt)
     fade(&night_seen, asleep, dt);
     fade(&bars_seen, p.scene == SCENE_LISTENING || (p.scene == SCENE_FOLLOW_UP && !page), dt);
     fade(&page_seen, page, dt);
+    fade(&controls_seen, controls, dt);
     fade(&words_seen, speaking, dt);
     fade(&card_seen, card, dt);
     fade(&ring_seen, p.scene == SCENE_RINGING, dt);
@@ -769,11 +901,16 @@ void ui_frame(float dt)
     follow_the_voice(dt);
 
     // 3. Draw it, from back to front
-    update_sky(&p, minute, (night || sunrise || sunset || wet) && p.scene != SCENE_RINGING, wet, !home && !asleep, dt);
+    update_sky(&p, minute, (night || sunrise || sunset || wet) && p.scene != SCENE_RINGING && !controls, wet, !home && !asleep, dt);
     lap(-1);
     draw_begin();
     lap(0);
     draw_view(0, 0, 1);
+    if (controls_seen >= 1) {                              // they cover everything
+        controls_draw(1);
+        draw_end();
+        return;
+    }
     if (rain_seen > 0) sky_rain(t, umbrella_open > 0.5f, rain_seen * (home || asleep ? 1 : 0.4f));
     if (home_seen > 0) draw_home(&p, home_seen);
     if (night_seen > 0) draw_night(&p, night_seen);
@@ -795,6 +932,10 @@ void ui_frame(float dt)
     acts_draw_ball();
 
     if (ring_seen > 0) draw_ringing(&p, ring_seen);
+    if (controls_seen > 0) {
+        draw_box(0, 0, SCREEN_W, SCREEN_H, 0, BLACK, controls_seen);
+        controls_draw(controls_seen);
+    }
     lap(2);
     draw_end();                                            // waits here while the last picture goes out
     lap(3);

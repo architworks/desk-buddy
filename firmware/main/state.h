@@ -13,6 +13,15 @@ typedef enum {
     NOTE_NO_SPEECH,         // nobody said anything
     NOTE_PLAYED,            // number: the turn whose sound has all been played
     NOTE_BUTTON, NOTE_BUTTON_HELD,
+    // Fingers on the screen
+    NOTE_TALK,              // tapped his face: listen
+    NOTE_STOP,              // stop talking, listening or ringing
+    NOTE_LATER,             // ring again in five minutes
+    NOTE_PAGE,              // number: a page_id_t to open. NO_PAGE closes it
+    NOTE_BUSY,              // someone is using the page, so leave it open
+    NOTE_MORE_TIME, NOTE_CANCEL_TIMER, NOTE_SWITCH_ALARM,   // number: its id
+    NOTE_STOPWATCH,
+    NOTE_SETTINGS,          // save them
 } note_t;
 
 void state_start(void);

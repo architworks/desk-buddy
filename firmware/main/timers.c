@@ -9,6 +9,8 @@
 #define MOST 16
 #define LATE (10 * 60)             // an alarm missed by more than ten minutes doesn't ring
 
+#define OFF 128
+
 typedef enum { NONE, TIMER, ONCE, WEEKLY } kind_t;
 
 typedef struct {
@@ -18,7 +20,7 @@ typedef struct {
     int64_t ends;                  // timers: seconds since power-on
     int64_t rings_at;              // alarms: seconds since 1970
     int hour, minute;
-    uint8_t days;                  // weekly: bit 0 = Sunday, bit 6 = Saturday
+    uint8_t days;                  // weekly: bit 0 = Sunday, bit 6 = Saturday. OFF: switched off for now
 } entry_t;
 
 static entry_t list[MOST];
@@ -89,6 +91,7 @@ static cJSON *describe(const entry_t *e)
         cJSON_AddStringToObject(o, "rings_at", text);
     }
     cJSON_AddNumberToObject(o, "seconds_left", seconds_left(e));
+    if (e->days & OFF) cJSON_AddBoolToObject(o, "on", false);
     if (e->kind == WEEKLY) {
         cJSON *days = cJSON_AddArrayToObject(o, "repeat");
         for (int d = 0; d < 7; d++)
@@ -214,7 +217,7 @@ bool timers_due(ring_t *ring)
         entry_t *e = &list[i];
         if (e->kind == NONE || (e->kind != TIMER && !clock_is_set()) || seconds_left(e) > 0) continue;
 
-        bool too_late = e->kind != TIMER && time(NULL) - e->rings_at > LATE;   // the power was off
+        bool too_late = (e->days & OFF) || (e->kind != TIMER && time(NULL) - e->rings_at > LATE);   // or the power was off
         *ring = (ring_t){ .id = e->id, .alarm = e->kind != TIMER };
         strlcpy(ring->label, e->label, sizeof(ring->label));
         if (e->kind == WEEKLY) e->rings_at = next_ring(e, time(NULL));
@@ -231,6 +234,7 @@ timers_view_t timers_view(void)
     for (int i = 0; i < MOST; i++) {
         const entry_t *e = &list[i];
         if (e->kind == TIMER && (v.seconds < 0 || seconds_left(e) < v.seconds)) {
+            v.id = e->id;
             v.seconds = seconds_left(e);
             v.total = set_for[i];
             strlcpy(v.label, e->label, sizeof(v.label));
@@ -240,14 +244,78 @@ timers_view_t timers_view(void)
             if (place > 1) continue;
             if (place == 0) v.alarms[1] = v.alarms[0];
             v.alarms[place].at = e->rings_at;
-            v.alarms[place].days = e->kind == WEEKLY ? e->days : 0;
+            v.alarms[place].id = e->id;
+            v.alarms[place].on = !(e->days & OFF);
+            v.alarms[place].days = e->kind == WEEKLY ? e->days & ~OFF : 0;
             if (v.alarm_count < 2) v.alarm_count++;
         }
     }
     v.stopwatch_seconds = watch_ms() / 1000;
+    v.stopwatch_runs = watch_started >= 0;
     if (v.seconds < 0 && (watch_started >= 0 || watch_total > 0)) {
         v.stopwatch = true;
         v.seconds = watch_ms() / 1000;
     }
     return v;
+}
+
+// ---- The buttons on the screen -----------------------------------------
+
+static entry_t *find(int id)
+{
+    for (int i = 0; i < MOST; i++)
+        if (list[i].kind != NONE && list[i].id == id) return &list[i];
+    return NULL;
+}
+
+void timers_add(int id, int seconds)
+{
+    entry_t *e = find(id);
+    if (!e || e->kind != TIMER) return;
+    e->ends += seconds;
+    int *total = &set_for[e - list];
+    if (seconds_left(e) > *total) *total = seconds_left(e);
+}
+
+void timers_remove(int id)
+{
+    entry_t *e = find(id);
+    if (!e) return;
+    bool alarm = e->kind != TIMER;
+    e->kind = NONE;
+    if (alarm) save_alarms();
+}
+
+void timers_switch(int id)
+{
+    entry_t *e = find(id);
+    if (!e || e->kind == TIMER) return;
+    e->days ^= OFF;
+    if (!(e->days & OFF)) {                  // its time may have passed meanwhile
+        if (e->kind == WEEKLY) e->rings_at = next_ring(e, time(NULL));
+        while (e->kind == ONCE && e->rings_at <= time(NULL)) e->rings_at += 24 * 3600;
+    }
+    save_alarms();
+}
+
+void timers_stopwatch_tap(void)
+{
+    if (watch_started >= 0) {
+        watch_total = watch_ms();
+        watch_started = -1;
+    } else {
+        watch_total = 0;
+        watch_started = now_ms();
+    }
+}
+
+void timers_start(int seconds, const char *label)
+{
+    for (int i = 0; i < MOST; i++) {
+        if (list[i].kind != NONE) continue;
+        list[i] = (entry_t){ .kind = TIMER, .id = ++last_id, .ends = uptime() + seconds };
+        strlcpy(list[i].label, label, sizeof(list[i].label));
+        set_for[i] = seconds;
+        return;
+    }
 }
