@@ -237,7 +237,7 @@ void ears_init(void)
     config->vad_min_speech_ms = VAD_SPEECH_MS;
     config->vad_min_noise_ms = VAD_NOISE_MS;
     config->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
-    config->afe_perferred_core = 1;
+    config->afe_perferred_core = 0;              // core 1 draws
     config->afe_perferred_priority = 5;
     config = afe_config_check(config);
     if (!config->wakenet_init || !config->wakenet_model_name) ESP_LOGE(TAG, "No wake word in the model partition");
@@ -251,6 +251,6 @@ void ears_init(void)
     piece_ms = piece * 1000 / RATE;
     kept = heap_caps_calloc(KEPT, piece * 2, MALLOC_CAP_SPIRAM);
     assert(kept);
-    xTaskCreatePinnedToCore(feed_task, "ears_feed", 6144, NULL, 8, NULL, 1);
-    xTaskCreatePinnedToCore(listen_task, "ears_listen", 6144, NULL, 7, NULL, 1);
+    xTaskCreatePinnedToCore(feed_task, "ears_feed", 6144, NULL, 8, NULL, 0);
+    xTaskCreatePinnedToCore(listen_task, "ears_listen", 6144, NULL, 7, NULL, 0);
 }

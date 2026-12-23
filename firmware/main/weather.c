@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/time.h>
 #include "cJSON.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
@@ -124,6 +126,30 @@ static bool make_address(char *to, size_t size)
     return n > 0 && n < size;
 }
 
+// Every web server says what time it is: "Date: Wed, 23 Dec 2026 16:06:39 GMT".
+// The internet's time servers sometimes take minutes to answer. Until they do, use this.
+static esp_err_t on_header(esp_http_client_event_t *e)
+{
+    static const char MONTHS[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    if (e->event_id != HTTP_EVENT_ON_HEADER || strcasecmp(e->header_key, "date") != 0) return ESP_OK;
+    if (time(NULL) > 1700000000) return ESP_OK;            // we know the time already
+
+    int day, year, hour, minute, second;
+    char name[4];
+    if (sscanf(e->header_value, "%*[^,], %d %3s %d %d:%d:%d", &day, name, &year, &hour, &minute, &second) != 6) return ESP_OK;
+    const char *at = strstr(MONTHS, name);
+    if (!at || year < 2024) return ESP_OK;
+    int month = (at - MONTHS) / 3 + 1;
+
+    // Days since 1970, counting each year from 1 March so that a leap day comes last
+    int y = month > 2 ? year : year - 1, m = month > 2 ? month - 3 : month + 9;
+    int64_t days = 365LL * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + day - 1 - 719468;
+    struct timeval now = { .tv_sec = days * 86400 + hour * 3600 + minute * 60 + second };
+    settimeofday(&now, NULL);
+    ESP_LOGI(TAG, "Set the clock from the server");
+    return ESP_OK;
+}
+
 static bool fetch(char *answer)
 {
     char address[160], token[140];
@@ -132,6 +158,7 @@ static bool fetch(char *answer)
     esp_http_client_config_t cfg = {
         .url = address,
         .timeout_ms = 8000,
+        .event_handler = on_header,
         .disable_auto_redirect = true,         // never take the token anywhere else
         .crt_bundle_attach = strncmp(address, "https:", 6) == 0 ? esp_crt_bundle_attach : NULL,
     };

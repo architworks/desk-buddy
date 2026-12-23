@@ -291,10 +291,7 @@ void timers_switch(int id)
     entry_t *e = find(id);
     if (!e || e->kind == TIMER) return;
     e->days ^= OFF;
-    if (!(e->days & OFF)) {                  // its time may have passed meanwhile
-        if (e->kind == WEEKLY) e->rings_at = next_ring(e, time(NULL));
-        while (e->kind == ONCE && e->rings_at <= time(NULL)) e->rings_at += 24 * 3600;
-    }
+    if (e->kind == WEEKLY && !(e->days & OFF)) e->rings_at = next_ring(e, time(NULL));
     save_alarms();
 }
 
