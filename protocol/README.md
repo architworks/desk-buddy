@@ -61,7 +61,7 @@ The server stays at most ten seconds of sound ahead of what has been played.
 |---|---|
 | `status` `{turn, state}` | `thinking` or `using_tool` |
 | `reply.start` `{turn, mood}` | Show this face. Comes again if the mood changes during the answer. The names match `firmware/main/moods.c` |
-| `reply.text` `{turn, text}` | One sentence. Its sound follows |
+| `reply.text` `{turn, text}` | One sentence. Its sound follows, and may be joined to the next sentence's |
 | `reply.end` `{turn, listen}` | Done. If `listen` is true, listen for a follow-up |
 | `command` `{id, name, args}` | Do something: see below |
 | `error` `{turn, code}` | The turn is over, except after `voice_down`, where the words still come |

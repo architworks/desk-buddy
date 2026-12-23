@@ -253,6 +253,7 @@ def test_echo():
     ("silence", "", False, False),
     ("That's great\nBuddy's own speaker\necho", "", False, False),
     ("[noise]\nnobody\nother", "", False, False),
+    ("No way!\nnot sure\nunclear", "No way!", True, True),  # people mostly do mean Buddy
     ("sitting on your desk\nto Buddy\nbuddy", "", False, False),  # its own voice
     ("", "", True, False),
 ])

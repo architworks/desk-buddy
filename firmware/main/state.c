@@ -44,6 +44,7 @@ static state_t state = WAITING;
 static int turn;                   // the question we're on
 static bool followup;              // it came without "Hey Buddy"
 static bool listen_after;          // the server wants to hear a follow-up
+static mood_t mood = MOOD_CONTENT; // of the last answer. It stays on until the next one, or the conversation ends.
 static ring_t ring;
 static int64_t give_up, notice_over;   // when, in ms since power-on. 0 = not waiting
 
@@ -83,12 +84,12 @@ static void clear_words(void)
     shown[0] = 0;                  // a countdown comes back by itself
 }
 
-static void go(state_t next, mood_t mood)
+static void go(state_t next, mood_t face)
 {
     if (next != state) ESP_LOGI(TAG, "%s -> %s", NAMES[state], NAMES[next]);
     state = next;
     give_up = 0;
-    show_mood(mood);
+    show_mood(face);
 }
 
 static void wait_for_wake(void)
@@ -101,12 +102,12 @@ static void wait_for_wake(void)
 }
 
 // Say on the screen what went wrong, and go back to waiting
-static void notice(mood_t mood, const char *words)
+static void notice(mood_t face, const char *words)
 {
     ESP_LOGW(TAG, "%s", words);
     speaker_stop();
     wait_for_wake();
-    show_mood(mood);
+    show_mood(face);
     clear_words();
     show_words("", words);
     notice_over = now() + NOTICE_TIME;
@@ -135,7 +136,8 @@ static void question(const char *reason)
     ears_send(turn);
     notice_over = 0;
     clear_words();
-    go(LISTENING, MOOD_CURIOUS);
+    go(LISTENING, followup ? mood : MOOD_CURIOUS);
+    mood = MOOD_CONTENT;           // in case the answer comes without one
     say_below(LISTENING_WORDS);
 }
 
@@ -267,7 +269,10 @@ static void on_message(const char *text)
     else if (strcmp(type, "error") == 0) {
         if (answering || strcmp(text_of(m, "code"), "wrong_protocol") == 0) on_error(text_of(m, "code"));
     } else if (strcmp(type, "reply.start") == 0) {
-        if (answering) go(SPEAKING, mood_called(text_of(m, "mood")));
+        if (answering) {
+            mood = mood_called(text_of(m, "mood"));
+            go(SPEAKING, mood);
+        }
     } else if (strcmp(type, "reply.end") == 0) {
         listen_after = cJSON_IsTrue(cJSON_GetObjectItem(m, "listen"));
         if (answering || announcing) speaker_finish(its_turn);
@@ -326,7 +331,7 @@ static void handle(const item_t *item)
         if (item->number != turn) break;
         if (listen_after) {
             ears_follow_up();
-            go(FOLLOW_UP, MOOD_CONTENT);
+            go(FOLLOW_UP, mood);
             say_below(LISTENING_WORDS);
         } else {
             wait_for_wake();

@@ -60,13 +60,12 @@ log = logging.getLogger("uvicorn.error")
 # Runs next to every answer, writes down what was said, and decides whether to answer at all
 JUDGE = """Buddy is a small desk robot. You get a recording from its microphone. Decide who it was said to.
 
-buddy: the person carries on their conversation with Buddy, reacts to its answer, or asks for something it can do,
-such as timers, volume, weather, news, sums and general questions. Short questions that only make sense after
-Buddy's answer are for Buddy.
-other: the person speaks to someone else in the room, or it is one side of a phone call, a chat between people or
-a TV. Signs of this: another name or a word such as Mum, Dad or bro, goodbyes, plans for "us", questions about
-what the listener did, and things only a person could do, such as passing the salt or coming for a walk. It can be
-about the same subject as Buddy's answer. If you can't tell, it is other.
+buddy: the person carries on their conversation with Buddy, or asks for something. They were
+talking to Buddy a moment ago, so assume they still are. Any reaction to its answer counts: disagreeing, teasing,
+joking, insults, thanks, or an order, even one a robot can't follow. If you can't tell, it is buddy.
+other: only when it is clear that the person speaks to someone else in the room, or it is one side of a phone call,
+a chat between people or a TV. Clear signs are another person's name, a word such as Mum or Dad, plans for "us",
+and things only a person could do, such as passing the salt or coming for a walk.
 silence: there are no words, only noise. Never guess words that you can't hear.
 echo: a voice says again what Buddy answered, or the end of it, because the microphone picked up Buddy's own speaker.
 
@@ -190,9 +189,18 @@ class Brain:
             self.spend.record(money.CHAT_MODEL, tokens["input_tokens"], tokens["output_tokens"])
         lines = [line.strip() for line in answer.text.strip().splitlines() if line.strip()] or [""]
         words, verdict = lines[0], lines[-1].strip(" .*").lower()
-        if verdict in ("silence", "echo") or only_noise(words) or is_echo(words, said):
+        if verdict not in ("buddy", "other", "silence", "echo"):
+            verdict = "unclear"
+        if only_noise(words):
+            verdict = "silence"
+        elif is_echo(words, said):
+            verdict = "echo"
+        # Never the words themselves, because this goes to a log file
+        log.info("Judged %s: %s, %d kB", "a follow-up" if followup else "a question", verdict, len(recording) // 1000)
+        if verdict in ("silence", "echo"):
             return Heard("", False)
-        return Heard(words, verdict == "buddy" or not followup)
+        # People mostly do mean Buddy, so only a clear sign of someone else keeps it quiet
+        return Heard(words, not followup or (bool(words) and verdict != "other"))
 
     async def compact(self, context: Context) -> tuple[str, int] | None:
         """Summarise the older turns. Returns the summary and how many turns it covers.

@@ -1,11 +1,13 @@
 """One connected board: listens, answers, and stops when interrupted."""
 
+import array
 import asyncio
 import contextlib
 import io
 import itertools
 import json
 import logging
+import math
 import random
 import time
 import wave
@@ -26,6 +28,7 @@ SHORTEST_QUESTION = p.MIC_RATE * 2 // 5  # bytes: under 0.2 s can't be a questio
 COMMAND_WAIT = 2  # seconds for the board to say a command worked
 ANSWER_WAIT = 45  # seconds for the whole answer to be written
 SOUND_AHEAD = 10  # seconds of sound the board may be holding
+GATHER = 1  # seconds to wait for the rest of an answer, so that it is one voice request
 
 # Said while a tool looks something up, so there isn't a long silence
 SLOW_TOOLS = {"get_weather", "search_web"}
@@ -225,6 +228,8 @@ class Session:
             f"{speaker.first_sound:.1f} s" if speaker.first_sound else "never",
             self.spend.today() - before, self.spend.today(),
         )
+        # Collected to find out if loudness can tell someone at the desk from talk across the room
+        log.info("Turn %d: %s, %.0f dB loud", turn, "a follow-up" if followup else "a question", loudness(recording))
 
     async def announce(self, turn: int, event: p.Event) -> None:
         """Say what a timer or alarm was for."""
@@ -269,7 +274,11 @@ class Session:
 
 
 class Speaker:
-    """Speaks a reply sentence by sentence, in order."""
+    """Speaks a reply, in order.
+
+    Google limits how many voice requests we get a day, so sentences that come
+    quickly after each other are spoken in one request.
+    """
 
     def __init__(self, session: Session, turn: int, started: float):
         self.session = session
@@ -288,16 +297,33 @@ class Speaker:
 
     async def run(self) -> None:
         face = None
-        while (next_one := await self.sentences.get()) is not None:
+        next_one = await self.sentences.get()
+        while next_one is not None:
             text, mood = next_one
             if mood != face:
                 await self.session.send("reply.start", turn=self.turn, mood=mood)
                 face = mood
             await self.session.send("reply.text", turn=self.turn, text=text)
-            if self.voice_works:
+            if text in WAITING_WORDS:  # has to be said at once
                 await self.say(text, mood)
+                next_one = await self.sentences.get()
+                continue
+
+            late = False
+            try:
+                async with asyncio.timeout(GATHER):
+                    while (next_one := await self.sentences.get()) is not None and next_one[1] == mood:
+                        await self.session.send("reply.text", turn=self.turn, text=next_one[0])
+                        text += " " + next_one[0]
+            except TimeoutError:
+                late = True
+            await self.say(text, mood)
+            if late:
+                next_one = await self.sentences.get()
 
     async def say(self, text: str, mood: str) -> None:
+        if not self.voice_works:
+            return
         left = b""
         sound = self.session.voice.speak(text, mood)
         try:
@@ -313,7 +339,7 @@ class Speaker:
             raise
         except Exception as error:
             # The words are already on the screen, so carry on without sound
-            log.error("The voice failed: %s", type(error).__name__)
+            log.error("The voice failed: %s %s", type(error).__name__, getattr(error, "code", ""))
             self.voice_works = False
             await self.session.fail(self.turn, "voice_down")
 
@@ -327,6 +353,19 @@ class Speaker:
             await asyncio.sleep(ahead - SOUND_AHEAD)
         await self.session.send_sound(self.turn, samples)
         self.sound_sent += len(samples) / (p.SPEAKER_RATE * 2)
+
+
+def loudness(samples: bytes) -> float:
+    """How loud the loudest tenth of a recording is, in dB. 0 is the most the mic can give, so it's below 0.
+
+    The loudest tenth is the voice. An average would also count the pauses.
+    """
+    sound = array.array("h", samples[:len(samples) // 2 * 2])
+    step = p.MIC_RATE // 50  # 20 ms
+    pieces = sorted(sum(s * s for s in sound[i:i + step]) / step for i in range(0, len(sound) - step + 1, step))
+    if not pieces:
+        return -96.0
+    return 10 * math.log10(max(pieces[len(pieces) * 9 // 10], 1) / 32768 ** 2)
 
 
 def to_wav(samples: bytes) -> bytes:

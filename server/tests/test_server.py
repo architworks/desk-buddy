@@ -1,5 +1,6 @@
 """Talks to the whole server as the board would, with a stand-in brain and voice."""
 
+import array
 import asyncio
 import json
 import time
@@ -13,7 +14,7 @@ import spend as money
 from app import create_app
 from brain import Done, Heard, Mood, NoAnswer, Reply, Sentence, UsingTool
 from conftest import UTC
-from session import WAITING_WORDS
+from session import WAITING_WORDS, loudness
 
 RIGHT = {"Authorization": "Bearer secret"}
 SECOND = b"\x01\x00" * p.MIC_RATE
@@ -124,7 +125,8 @@ def test_a_whole_turn(server, board):
     assert order == ["status", "reply.start", "reply.text", "reply.text", "reply.end"]
     assert messages[1]["mood"] == "happy" and messages[-1]["listen"] is True
     assert all(m["turn"] == 1 for m in messages)
-    assert sound == b"\x05\x00" * 4002
+    assert sound == b"\x05\x00" * 2001
+    assert server.voice.said == ["It is sunny. Enjoy it!"]  # one request, because Google limits them
     assert server.brain.asked[0][0].startswith(b"RIFF")
     assert len(server.brain.asked[0][0]) == len(SECOND) + 44
 
@@ -274,12 +276,32 @@ def test_typing(server):
     assert server.get("/health").json()["ok"]
 
 
+def test_a_slow_answer_starts_before_it_is_finished(server, board, monkeypatch):
+    import session
+    monkeypatch.setattr(session, "GATHER", 0.05)
+
+    async def answer(message, context, extra_tools=()):
+        yield Mood("happy")
+        yield Sentence("One.")
+        yield Sentence("Two.")
+        await asyncio.sleep(0.3)
+        yield Sentence("Three.")
+        yield Done(Reply("happy", "One. Two. Three."))
+
+    server.brain.answer = answer
+    ask(board)
+    messages, _ = until(board, "reply.end")
+    assert server.voice.said == ["One. Two.", "Three."]
+    assert [m["text"] for m in messages if m["type"] == "reply.text"] == ["One.", "Two.", "Three."]
+
+
 def test_long_answers_are_not_sent_too_far_ahead(server, board, monkeypatch):
     import session
     monkeypatch.setattr(session, "SOUND_AHEAD", 0.05)
 
     async def speak(text, mood):
-        yield b"\x05\x00" * (p.SPEAKER_RATE // 4)
+        for _ in range(2):
+            yield b"\x05\x00" * (p.SPEAKER_RATE // 4)
 
     server.voice.speak = speak
     began = time.monotonic()
@@ -307,3 +329,12 @@ def test_talk_to_buddy_is_answered(server, board, reason, for_buddy, judged):
     messages, _ = until(board, "reply.end")
     assert [m["text"] for m in messages if m["type"] == "reply.text"] == ["It is sunny.", "Enjoy it!"]
     assert server.brain.judged == judged
+
+
+def test_loudness():
+    def tone(size):
+        return array.array("h", [size, -size] * 8000).tobytes()  # 1 second
+    near, far = loudness(tone(8000)), loudness(tone(800))
+    assert near - far == pytest.approx(20, abs=0.1)  # a tenth of the size is 20 dB less
+    assert loudness(tone(8000) + bytes(32000)) == pytest.approx(near)  # a pause doesn't count
+    assert loudness(b"") == loudness(b"\0") == -96
