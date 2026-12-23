@@ -14,3 +14,8 @@ void speaker_stop(void);           // silence, now
 void speaker_ring(bool on);
 void speaker_chime(void);          // a soft "I'm listening"
 float speaker_loudness(void);      // 0 to 1, for moving the mouth
+
+// For showing words while they are heard. In seconds of this answer's sound.
+float speaker_played(void);
+float speaker_waiting(void);       // here, but not heard yet
+bool speaker_has_all(void);        // no more sound is coming

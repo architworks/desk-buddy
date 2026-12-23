@@ -22,10 +22,6 @@
 
 // The whole picture is 307,200 bytes, and sending all of it takes 61 ms. So we
 // split it into small tiles, and send only the tiles that changed.
-#define TILE_W 32      // 32 pixels are 64 bytes: one block of the PSRAM's cache
-#define TILE_H 16
-#define ACROSS (SCREEN_W / TILE_W)
-#define DOWN   (SCREEN_H / TILE_H)
 
 #define LCD_NOP 0x00   // the "do nothing" command
 
@@ -37,7 +33,7 @@ IN_PSRAM static uint16_t outbox[SCREEN_H * SCREEN_W];  // the changed tiles, on 
 
 // A run: changed tiles next to each other, sent as one rectangle
 typedef struct { uint16_t x, y, w; const uint16_t *pixels; } run_t;
-static run_t runs[DOWN * (ACROSS + 1) / 2];
+static run_t runs[TILES_DOWN * (TILES_ACROSS + 1) / 2];
 static int run_count;
 
 static esp_lcd_panel_io_handle_t io;
@@ -139,18 +135,19 @@ static uint16_t *pack(const run_t *r, uint16_t *out)
     return out;
 }
 
-void screen_show(int top, int bottom)
+void screen_show(const uint16_t maybe_changed[TILES_DOWN])
 {
     static bool started;                               // the glass is full of noise at power-on,
-    if (!started) { top = 0; bottom = SCREEN_H - 1; }  // so the first time, send everything
-
+                                                       // so the first time, send everything
     xSemaphoreTake(empty, portMAX_DELAY);              // the last picture must have left
     uint16_t *out = outbox;
     run_count = 0;
-    for (int y = top / TILE_H * TILE_H; y <= bottom; y += TILE_H) {
+    for (int row = 0; row < TILES_DOWN; row++) {
+        int y = row * TILE_H;
         run_t run = { .y = y };
-        for (int x = 0; x <= SCREEN_W; x += TILE_W) {
-            if (x < SCREEN_W && (!started || tile_changed(x, y))) {
+        for (int column = 0; column <= TILES_ACROSS; column++) {
+            int x = column * TILE_W;
+            if (column < TILES_ACROSS && (!started || ((maybe_changed[row] >> column & 1) && tile_changed(x, y)))) {
                 if (!run.w) run.x = x;
                 run.w += TILE_W;
             } else if (run.w) {

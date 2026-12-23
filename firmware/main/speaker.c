@@ -30,6 +30,7 @@ static StreamBufferHandle_t queue;
 static volatile int expected, finishing;   // turn numbers, 0 = none
 static volatile bool stopping, ringing, chiming;
 static volatile float loudness;
+static volatile uint32_t played;           // samples of this answer
 
 // Two gentle notes, then a pause. Returns sample number i of the ring.
 static float ring_sample(int i)
@@ -81,7 +82,9 @@ static void speaker_task(void *unused)
 
         if (playing && waiting >= 2) {
             size_t want = waiting < sizeof(samples) ? waiting & ~1 : sizeof(samples);
-            play(samples, xStreamBufferReceive(queue, samples, want, 0) / 2);
+            int count = xStreamBufferReceive(queue, samples, want, 0) / 2;
+            play(samples, count);
+            played += count;
             continue;
         }
         if (playing && !finishing) ESP_LOGW(TAG, "Ran out of sound, waiting for more");
@@ -127,7 +130,11 @@ void speaker_init(void)
     xTaskCreatePinnedToCore(speaker_task, "speaker", 4096, NULL, 10, NULL, 0);
 }
 
-void speaker_expect(int turn) { expected = turn; }
+void speaker_expect(int turn)
+{
+    expected = turn;
+    played = 0;
+}
 
 void speaker_add(int turn, const uint8_t *data, size_t bytes)
 {
@@ -150,3 +157,6 @@ void speaker_stop(void)
 void speaker_ring(bool on) { ringing = on; }
 void speaker_chime(void) { chiming = true; }
 float speaker_loudness(void) { return loudness; }
+float speaker_played(void) { return (float)played / RATE; }
+float speaker_waiting(void) { return xStreamBufferBytesAvailable(queue) / (RATE * 2.0f); }
+bool speaker_has_all(void) { return finishing != 0; }

@@ -144,6 +144,13 @@ const mood_info_t mood_table[MOOD_COUNT] = {
         .props = { [ZZZ] = 1 },
     },
 
+    [MOOD_LISTENING] = {
+        .name = "listening",
+        .pose = { .eye = ROUND(18, 27), .mouth = BOWL(9, 5), .mouth_y = 4 },
+        .eye_colour = AQUA, .mouth_colour = AQUA,
+        .blinks = true, .bob = 1.2f, .bob_speed = 0.3f,
+    },
+
     // Special states: a symbol in place of the face
     [MOOD_CHARGING] = {
         .name = "charging", .no_face = true,

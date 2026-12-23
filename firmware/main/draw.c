@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
+#include "esp_attr.h"
 #include "screen.h"
 
 // Every shape answers one question: how far is this pixel from your edge?
@@ -12,43 +13,88 @@ static inline float smaller(float a, float b) { return a < b ? a : b; }
 static inline float larger(float a, float b)  { return a > b ? a : b; }
 static inline float limit(float v, float low, float high) { return smaller(larger(v, low), high); }
 
-// ---- Which rows have something on them? -------------------------------
+// ---- Which tiles have something on them? ------------------------------
 
-typedef struct { int top, bottom; } rows_t;
-static const rows_t NOTHING = { SCREEN_H, -1 };
+// One bit for each tile. Only tiles we painted need wiping, comparing and sending.
+static uint16_t now[TILES_DOWN];       // painted in this frame
+static uint16_t before[TILES_DOWN];    // painted in the last one
 
-static rows_t now    = { SCREEN_H, -1 };        // rows painted in this frame
-static rows_t before = { 0, SCREEN_H - 1 };     // rows painted in the last one (at first: assume all)
+EXT_RAM_BSS_ATTR __attribute__((aligned(64))) static uint16_t backdrop[SCREEN_H][SCREEN_W];
+static bool backdrop_on, backdrop_new = true;
+
+static void mark(int x0, int y0, int x1, int y1)
+{
+    int first = x0 / TILE_W, last = x1 / TILE_W;
+    uint16_t bits = (2 << last) - (1 << first);
+    for (int row = y0 / TILE_H; row <= y1 / TILE_H; row++) now[row] |= bits;
+}
+
+uint16_t (*draw_backdrop(void))[SCREEN_W] { return backdrop; }
+
+void draw_backdrop_show(bool on)
+{
+    backdrop_on = on;
+    backdrop_new = true;
+}
 
 void draw_begin(void)
 {
-    if (before.bottom >= before.top)
-        memset(picture[before.top], 0, (before.bottom - before.top + 1) * sizeof(picture[0]));
-    now = NOTHING;
+    if (backdrop_new) memset(before, 0xFF, sizeof(before));
+    backdrop_new = false;
+    for (int row = 0; row < TILES_DOWN; row++) {
+        if (!before[row]) continue;
+        for (int y = row * TILE_H; y < (row + 1) * TILE_H; y++)
+            for (int column = 0; column < TILES_ACROSS; column++) {
+                if (!(before[row] >> column & 1)) continue;
+                uint16_t *to = &picture[y][column * TILE_W];
+                if (backdrop_on) memcpy(to, &backdrop[y][column * TILE_W], TILE_W * 2);
+                else memset(to, 0, TILE_W * 2);
+            }
+    }
+    memset(now, 0, sizeof(now));
 }
 
 void draw_end(void)
 {
-    // Send the rows we painted, plus the ones we wiped
-    int top    = now.top < before.top ? now.top : before.top;
-    int bottom = now.bottom > before.bottom ? now.bottom : before.bottom;
-    if (bottom >= top) screen_show(top, bottom);
-    before = now;
+    // Send the tiles we painted, plus the ones we wiped
+    uint16_t changed[TILES_DOWN];
+    for (int row = 0; row < TILES_DOWN; row++) changed[row] = now[row] | before[row];
+    screen_show(changed);
+    memcpy(before, now, sizeof(before));
 }
 
 // ---- From view units to screen pixels ---------------------------------
 
-static struct { float left, top, scale; } view = { 0, 0, 1 };
+static struct { float x, y, from_x, from_y, scale, c, s; } view = { 0, 0, 0, 0, 1, 1, 0 };
+static float dimmed = 1;
 
 void draw_view(float left, float top, float scale)
 {
-    view.left = left;
-    view.top = top;
-    view.scale = scale;
+    view.x = left;
+    view.y = top;
+    view.from_x = view.from_y = view.s = 0;
+    view.scale = view.c = scale;
 }
 
-static inline float px(float x) { return view.left + x * view.scale; }
-static inline float py(float y) { return view.top + y * view.scale; }
+void draw_view_turned(float x, float y, float from_x, float from_y, float scale, float angle)
+{
+    view.x = x;
+    view.y = y;
+    view.from_x = from_x;
+    view.from_y = from_y;
+    view.scale = scale;
+    view.c = scale * cosf(angle);
+    view.s = scale * sinf(angle);
+}
+
+void draw_dim(float brightness) { dimmed = brightness; }
+
+static inline dot_t on_screen(float x, float y)
+{
+    x -= view.from_x;
+    y -= view.from_y;
+    return (dot_t){ view.x + x * view.c - y * view.s, view.y + x * view.s + y * view.c };
+}
 
 // ---- Painting ----------------------------------------------------------
 
@@ -57,8 +103,9 @@ static struct { bool on; float x, y, radius; } clip;
 void draw_clip(float x, float y, float radius)
 {
     clip.on = true;
-    clip.x = px(x);
-    clip.y = py(y);
+    dot_t at = on_screen(x, y);
+    clip.x = at.x;
+    clip.y = at.y;
     clip.radius = radius * view.scale;
 }
 
@@ -80,13 +127,12 @@ static void paint(distance_fn distance, const void *shape,
     if (strength <= 0.01f || x1 < x0 || y1 < y0) return;
     strength = smaller(strength, 1);
 
-    if (y0 < now.top) now.top = y0;
-    if (y1 > now.bottom) now.bottom = y1;
+    mark(x0, y0, x1, y1);
 
     // The colour in RGB565 sizes: red 0-31, green 0-63, blue 0-31
-    float cr = limit(c.r, 0, 255) * (31 / 255.0f);
-    float cg = limit(c.g, 0, 255) * (63 / 255.0f);
-    float cb = limit(c.b, 0, 255) * (31 / 255.0f);
+    float cr = limit(c.r * dimmed, 0, 255) * (31 / 255.0f);
+    float cg = limit(c.g * dimmed, 0, 255) * (63 / 255.0f);
+    float cb = limit(c.b * dimmed, 0, 255) * (31 / 255.0f);
     uint16_t solid = (int)(cr + 0.5f) << 11 | (int)(cg + 0.5f) << 5 | (int)(cb + 0.5f);
 
     for (int y = y0; y <= y1; y++) {
@@ -145,8 +191,9 @@ static float line_distance(const void *shape, float x, float y)
 void draw_taper(float ax, float ay, float a_radius,
                 float bx, float by, float b_radius, colour_t c, float strength)
 {
-    ax = px(ax);  ay = py(ay);  a_radius *= view.scale;
-    bx = px(bx);  by = py(by);  b_radius *= view.scale;
+    dot_t a = on_screen(ax, ay), b = on_screen(bx, by);
+    ax = a.x;  ay = a.y;  a_radius *= view.scale;
+    bx = b.x;  by = b.y;  b_radius *= view.scale;
     float r = larger(a_radius, b_radius);
     if (r < 0.3f) return;
     float dx = bx - ax, dy = by - ay, length2 = dx * dx + dy * dy;
@@ -178,10 +225,63 @@ static float ring_distance(const void *shape, float x, float y)
 
 void draw_ring(float x, float y, float radius, float pen, colour_t c, float strength)
 {
-    x = px(x);  y = py(y);  radius *= view.scale;  pen *= view.scale;
+    dot_t at = on_screen(x, y);
+    x = at.x;  y = at.y;  radius *= view.scale;  pen *= view.scale;
     ring_t r = { x, y, radius, pen };
     float out = radius + pen;
     paint(ring_distance, &r, x - out, y - out, x + out, y + out, c, strength);
+}
+
+// Part of a ring, from the top and clockwise. The ends are round.
+typedef struct { ring_t ring; float half, mid_x, mid_y, end_x, end_y; } arc_t;
+
+static float arc_distance(const void *shape, float x, float y)
+{
+    const arc_t *a = shape;
+    float ex = x - a->ring.x, ey = y - a->ring.y;
+    // Fold it over, so that both ends are the same end
+    float along = ex * a->mid_x + ey * a->mid_y, aside = fabsf(ex * a->mid_y - ey * a->mid_x);
+    float angle = atan2f(aside, along);
+    if (angle <= a->half) return ring_distance(&a->ring, x, y);
+    float fx = along - a->ring.radius * a->end_x, fy = aside - a->ring.radius * a->end_y;
+    return sqrtf(fx * fx + fy * fy) - a->ring.pen;
+}
+
+void draw_arc(float x, float y, float radius, float pen, float part, colour_t c, float strength)
+{
+    if (part <= 0) return;
+    if (part >= 1) { draw_ring(x, y, radius, pen, c, strength); return; }
+    dot_t at = on_screen(x, y);
+    float half = part * (float)M_PI;
+    arc_t a = { { at.x, at.y, radius * view.scale, pen * view.scale }, half,
+                sinf(half), -cosf(half), cosf(half), sinf(half) };
+    float out = a.ring.radius + a.ring.pen;
+    paint(arc_distance, &a, at.x - out, at.y - out, at.x + out, at.y + out, c, strength);
+}
+
+// ---- A box with round corners -----------------------------------------
+
+typedef struct { float x, y, half_w, half_h, corner, c, s; } box_t;
+
+static float box_distance(const void *shape, float x, float y)
+{
+    const box_t *b = shape;
+    x -= b->x;
+    y -= b->y;
+    float ax = fabsf(x * b->c + y * b->s) - b->half_w, ay = fabsf(y * b->c - x * b->s) - b->half_h;
+    float ox = larger(ax, 0), oy = larger(ay, 0);
+    return sqrtf(ox * ox + oy * oy) + smaller(larger(ax, ay), 0) - b->corner;
+}
+
+void draw_box(float left, float top, float width, float height, float corner, colour_t c, float strength)
+{
+    dot_t at = on_screen(left + width / 2, top + height / 2);
+    float k = view.scale;
+    box_t b = { at.x, at.y, (width / 2 - corner) * k, (height / 2 - corner) * k, corner * k,
+                view.c / k, view.s / k };
+    float w = fabsf(b.c) * b.half_w + fabsf(b.s) * b.half_h + b.corner;
+    float h = fabsf(b.s) * b.half_w + fabsf(b.c) * b.half_h + b.corner;
+    paint(box_distance, &b, at.x - w, at.y - h, at.x + w, at.y + h, c, strength);
 }
 
 // ---- Shape 3: points joined up ----------------------------------------
@@ -214,13 +314,15 @@ static void place(placed_t *l, const dot_t *points, int count, bool closed,
     l->count = 0;
 
     for (int i = 0; i < count; i++) {
-        float x = px(cx + points[i].x), y = py(cy + points[i].y);
+        dot_t at = on_screen(cx + points[i].x, cy + points[i].y);
+        float x = at.x, y = at.y;
         l->left = smaller(l->left, x - pen);   l->right  = larger(l->right, x + pen);
         l->top  = smaller(l->top, y - pen);    l->bottom = larger(l->bottom, y + pen);
 
         if (i == count - 1 && !closed) break;
         const dot_t *next = &points[(i + 1) % count];
-        float dx = px(cx + next->x) - x, dy = py(cy + next->y) - y;
+        dot_t end = on_screen(cx + next->x, cy + next->y);
+        float dx = end.x - x, dy = end.y - y;
         float length2 = dx * dx + dy * dy;
         if (length2 < 1e-6f && l->count > 0) continue;    // two dots in the same place
 
@@ -308,7 +410,8 @@ void draw_circle_inside(const loop_t *loop, float cx, float cy, float pen,
     place(&l, loop->dot, DOTS, true, cx, cy, pen);
 
     // Usually the eye is wide open and nothing needs cutting off
-    float sx = px(x), sy = py(y), sr = radius * view.scale;
+    dot_t at = on_screen(x, y);
+    float sx = at.x, sy = at.y, sr = radius * view.scale;
     if (solid_distance(&l, sx, sy) + 2.5f * view.scale < -sr) {
         draw_circle(x, y, radius, c, 1);
         return;
@@ -321,22 +424,28 @@ void draw_circle_inside(const loop_t *loop, float cx, float cy, float pen,
 
 // ---- Letters -----------------------------------------------------------
 
-void draw_mask(const uint8_t *shades, int width, int height, int left, int top, colour_t c)
+void draw_mask(const uint8_t *shades, int width, int height, int left, int top, colour_t c, float strength)
 {
-    if (width <= 0 || top >= SCREEN_H || top + height <= 0) return;
-    if (top < now.top) now.top = top < 0 ? 0 : top;
-    if (top + height - 1 > now.bottom) now.bottom = top + height > SCREEN_H ? SCREEN_H - 1 : top + height - 1;
+    int x0 = left < 0 ? 0 : left, x1 = left + width > SCREEN_W ? SCREEN_W : left + width;
+    int y0 = top < 0 ? 0 : top, y1 = top + height > SCREEN_H ? SCREEN_H : top + height;
+    int solid = limit(strength, 0, 1) * 256;           // sums with whole numbers are faster here
+    if (x1 <= x0 || y1 <= y0 || solid < 4) return;
+    mark(x0, y0, x1 - 1, y1 - 1);
 
-    int cr = c.r * 31 / 255, cg = c.g * 63 / 255, cb = c.b * 31 / 255;
-    for (int i = 0; i < width * height; i++) {
-        int shade = i & 1 ? shades[i / 2] & 15 : shades[i / 2] >> 4;
-        int x = left + i % width, y = top + i / width;
-        if (!shade || x < 0 || x >= SCREEN_W || y < 0 || y >= SCREEN_H) continue;
-        uint16_t *p = &picture[y][x];
-        int r = *p >> 11, g = (*p >> 5) & 63, b = *p & 31;
-        r += (cr - r) * shade / 15;
-        g += (cg - g) * shade / 15;
-        b += (cb - b) * shade / 15;
-        *p = r << 11 | g << 5 | b;
+    int cr = c.r * dimmed * 31 / 255, cg = c.g * dimmed * 63 / 255, cb = c.b * dimmed * 31 / 255;
+    int amount[16];
+    for (int i = 0; i < 16; i++) amount[i] = i * solid / 15;
+    for (int y = y0; y < y1; y++) {
+        int i = (y - top) * width + x0 - left;
+        for (int x = x0; x < x1; x++, i++) {
+            int a = amount[i & 1 ? shades[i / 2] & 15 : shades[i / 2] >> 4];
+            if (!a) continue;
+            uint16_t *p = &picture[y][x];
+            int r = *p >> 11, g = (*p >> 5) & 63, b = *p & 31;
+            r += (cr - r) * a >> 8;
+            g += (cg - g) * a >> 8;
+            b += (cb - b) * a >> 8;
+            *p = r << 11 | g << 5 | b;
+        }
     }
 }

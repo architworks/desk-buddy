@@ -12,6 +12,13 @@ extern uint16_t picture[SCREEN_H][SCREEN_W];
 
 void screen_init(void);
 
-// Send what changed in these rows, both included. The sending goes on in the
-// background, so the next picture can be drawn meanwhile.
-void screen_show(int top, int bottom);
+// The picture is split into tiles, and only tiles that changed are sent.
+#define TILE_W 32      // 32 pixels are 64 bytes: one block of the PSRAM's cache
+#define TILE_H 16
+#define TILES_ACROSS (SCREEN_W / TILE_W)
+#define TILES_DOWN   (SCREEN_H / TILE_H)
+
+// Send the new picture. maybe_changed has a bit for each tile that was drawn on:
+// a row of tiles in each number, the lowest bit on the left. The sending goes on
+// in the background, so the next picture can be drawn meanwhile.
+void screen_show(const uint16_t maybe_changed[TILES_DOWN]);

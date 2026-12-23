@@ -1,4 +1,5 @@
 #include "ears.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "driver/i2s_std.h"
@@ -39,6 +40,7 @@
 
 static const char *TAG = "ears";
 static i2s_chan_handle_t rx;
+static volatile float loudness;
 static const esp_afe_sr_iface_t *afe;      // Espressif's listening software
 static esp_afe_sr_data_t *afe_data;
 
@@ -93,6 +95,10 @@ static void feed_task(void *unused)
 #if CONFIG_BUDDY_TEST_MIC
         test_recording(samples, count);
 #endif
+        int64_t sum = 0;
+        for (int i = 0; i < count; i++) sum += abs(samples[i]);
+        // Ears hear steps, not amounts: from 100 (a quiet room) to 6,000 (talking up close)
+        loudness = fminf(fmaxf(log10f((sum / count + 1) / 100.0f) / 1.8f, 0), 1);
         afe->feed(afe_data, samples);
     }
 }
@@ -201,6 +207,8 @@ static void ask(job_t job, int turn)
     wanted.fresh = true;
     taskEXIT_CRITICAL(&guard);
 }
+
+float ears_loudness(void) { return loudness; }
 
 void ears_rest(void)      { ask(REST, 0); }
 void ears_follow_up(void) { ask(FOLLOW_UP, 0); }

@@ -196,6 +196,8 @@ static void draw_eye(const loop_t *shape, float pupil, float cx, float cy, float
     if (r > 8) draw_circle(x + r * 0.34f, y - r * 0.36f, r * 0.3f, WHITE, 1);   // shine
 }
 
+colour_t face_eye_colour(void) { return current.eye_colour; }
+
 void face_draw(void)
 {
     const face_t *f = &current;

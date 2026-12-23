@@ -1,7 +1,29 @@
-// What should be on the screen. Any part may call these; buddy.c does the drawing.
+// What should be on the screen. state.c calls these, and ui.c does the drawing.
 #pragma once
 #include "face.h"
+#include "timers.h"
+#include "weather.h"
 
-void show_mood(mood_t mood);
-void show_words(const char *big, const char *small);   // under the face. "" = nothing
-void show_page(const char *text);                      // words instead of the face. "" = back to the face
+typedef enum {
+    SCENE_HOME,             // nothing going on: clock, weather, next alarm. The screen picks the face.
+    SCENE_LISTENING, SCENE_FOLLOW_UP, SCENE_THINKING, SCENE_SPEAKING,
+    SCENE_RINGING,
+    SCENE_NOTICE,           // something the buddy has to say without a voice
+} scene_t;
+
+void show_scene(scene_t scene, mood_t mood);
+
+void show_said(const char *sentence);        // one more sentence of the answer. NULL = forget them all
+void show_notice(const char *text);          // for SCENE_NOTICE. \n starts a new line
+void show_ringing(const char *title);
+
+void show_timers(const timers_view_t *timers);
+void show_weather(const weather_t *weather, bool wifi);
+
+// Beside the face while he talks, until show_no_card
+typedef struct { sky_t sky; bool daylight; int temp, low, rain; } weather_card_t;
+void show_weather_card(const weather_card_t *card);
+void show_timer_card(int seconds);
+void show_no_card(void);
+
+void show_page(const char *text);            // only words, for setting up Wi-Fi. "" = back to the face

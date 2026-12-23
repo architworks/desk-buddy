@@ -1,4 +1,5 @@
 #include "state.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,7 @@
 #include "show.h"
 #include "speaker.h"
 #include "timers.h"
+#include "weather.h"
 #include "wifi.h"
 
 // All in milliseconds
@@ -29,9 +31,6 @@
 #define RING_TIME    60000
 
 #define QUIETEST 10                // percent
-
-#define LOOKING "Looking for Wi-Fi..."
-#define LISTENING_WORDS "Listening..."
 
 typedef enum { SETUP, WAITING, LISTENING, THINKING, SPEAKING, FOLLOW_UP, RINGING } state_t;
 static const char *NAMES[] = { "setup", "waiting", "listening", "thinking", "speaking", "follow-up", "ringing" };
@@ -67,29 +66,17 @@ void state_post_text(note_t note, char *text)
 
 // ---- Moving between states ---------------------------------------------
 
-static char shown[16];             // the countdown or stopwatch on the screen now
-
-static const char *below = "";      // the small words under it
-
-static void say_below(const char *words)
-{
-    below = words;
-    show_words(shown, words);
-}
-
-static void clear_words(void)
-{
-    below = "";
-    show_words("", "");
-    shown[0] = 0;                  // a countdown comes back by itself
-}
+static const scene_t SCENES[] = {
+    [SETUP] = SCENE_HOME, [WAITING] = SCENE_HOME, [LISTENING] = SCENE_LISTENING, [THINKING] = SCENE_THINKING,
+    [SPEAKING] = SCENE_SPEAKING, [FOLLOW_UP] = SCENE_FOLLOW_UP, [RINGING] = SCENE_RINGING,
+};
 
 static void go(state_t next, mood_t face)
 {
     if (next != state) ESP_LOGI(TAG, "%s -> %s", NAMES[state], NAMES[next]);
     state = next;
-    give_up = 0;
-    show_mood(face);
+    give_up = notice_over = 0;
+    show_scene(SCENES[next], face);
 }
 
 static void wait_for_wake(void)
@@ -98,19 +85,23 @@ static void wait_for_wake(void)
     link_close();                  // connected only during a conversation
     speaker_expect(0);
     go(WAITING, MOOD_IDLE);
-    say_below(wifi_is_up() ? "" : LOOKING);
 }
 
-// Say on the screen what went wrong, and go back to waiting
+// Say something on the screen for a moment, while waiting
+static void tell_you(mood_t face, const char *words, int how_long)
+{
+    show_notice(words);
+    show_scene(SCENE_NOTICE, face);
+    notice_over = now() + how_long;
+}
+
+// Say what went wrong, and go back to waiting
 static void notice(mood_t face, const char *words)
 {
     ESP_LOGW(TAG, "%s", words);
     speaker_stop();
     wait_for_wake();
-    show_mood(face);
-    clear_words();
-    show_words("", words);
-    notice_over = now() + NOTICE_TIME;
+    tell_you(face, words, NOTICE_TIME);
 }
 
 static void tell(const char *type, const char *reason)
@@ -134,11 +125,10 @@ static void question(const char *reason)
     followup = strcmp(reason, "followup") == 0;
     tell("listen.start", reason);
     ears_send(turn);
-    notice_over = 0;
-    clear_words();
-    go(LISTENING, followup ? mood : MOOD_CURIOUS);
+    go(LISTENING, followup ? mood : MOOD_LISTENING);
     mood = MOOD_CONTENT;           // in case the answer comes without one
-    say_below(LISTENING_WORDS);
+    show_said(NULL);
+    show_no_card();
 }
 
 // ---- Ringing -----------------------------------------------------------
@@ -150,7 +140,11 @@ static void start_ringing(void)
     ears_rest();
     go(RINGING, MOOD_EXCITED);
     give_up = now() + RING_TIME;
-    show_words(ring.alarm ? "Alarm!" : "Time!", ring.label);
+    char title[56];                // "Pasta's done", "Timer's done" or "Wake up"
+    snprintf(title, sizeof(title), ring.alarm ? "%s" : "%s's done",
+             ring.label[0] ? ring.label : ring.alarm ? "Alarm" : "Timer");
+    title[0] = toupper((unsigned char)title[0]);
+    show_ringing(title);
 
     // Ask the server to say what it's for. If it can't, we ring anyway.
     speaker_expect(ANY_SERVER_TURN);
@@ -172,7 +166,6 @@ static void start_ringing(void)
 static void stop_ringing(void)
 {
     speaker_stop();
-    clear_words();
     wait_for_wake();
 }
 
@@ -227,12 +220,30 @@ static bool volume_command(const cJSON *args, cJSON **data)
     return true;
 }
 
+// The server looked something up: show it beside the face
+static void weather_card(const cJSON *m)
+{
+    const cJSON *temp = cJSON_GetObjectItem(m, "temp");
+    if (!cJSON_IsNumber(temp)) temp = cJSON_GetObjectItem(m, "high");       // not today
+    const cJSON *low = cJSON_GetObjectItem(m, "low"), *rain = cJSON_GetObjectItem(m, "rain");
+    weather_card_t card = {
+        .sky = weather_sky(text_of(m, "sky")),
+        .daylight = !cJSON_IsFalse(cJSON_GetObjectItem(m, "daylight")),
+        .temp = cJSON_IsNumber(temp) ? temp->valueint : UNKNOWN,
+        .low = cJSON_IsNumber(low) ? low->valueint : UNKNOWN,
+        .rain = cJSON_IsNumber(rain) ? rain->valueint : UNKNOWN,
+    };
+    show_weather_card(&card);
+}
+
 static void do_command(const cJSON *m)
 {
     cJSON *data = NULL, *result = cJSON_CreateObject();
     const cJSON *args = cJSON_GetObjectItem(m, "args");
     bool ok = strcmp(text_of(m, "name"), "volume") == 0 ? volume_command(args, &data)
                                                        : timers_command(text_of(m, "name"), args, &data);
+    if (ok && strcmp(text_of(m, "name"), "timer.set") == 0)
+        show_timer_card(cJSON_GetNumberValue(cJSON_GetObjectItem(args, "seconds")));
     ESP_LOGI(TAG, "Command %s: %s", text_of(m, "name"), ok ? "done" : "refused");
     cJSON_AddStringToObject(result, "type", "command.result");
     cJSON_AddNumberToObject(result, "id", cJSON_GetNumberValue(cJSON_GetObjectItem(m, "id")));
@@ -273,6 +284,10 @@ static void on_message(const char *text)
             mood = mood_called(text_of(m, "mood"));
             go(SPEAKING, mood);
         }
+    } else if (strcmp(type, "reply.text") == 0) {
+        if (answering) show_said(text_of(m, "text"));
+    } else if (strcmp(type, "weather") == 0) {
+        if (answering) weather_card(m);
     } else if (strcmp(type, "reply.end") == 0) {
         listen_after = cJSON_IsTrue(cJSON_GetObjectItem(m, "listen"));
         if (answering || announcing) speaker_finish(its_turn);
@@ -316,7 +331,6 @@ static void handle(const item_t *item)
         ears_rest();
         tell("listen.end", item->number ? "too_long" : "silence");
         go(THINKING, MOOD_THINKING);
-        say_below("");
         give_up = now() + ANSWER_WAIT;
         break;
     case NOTE_NO_SPEECH:
@@ -332,7 +346,6 @@ static void handle(const item_t *item)
         if (listen_after) {
             ears_follow_up();
             go(FOLLOW_UP, mood);
-            say_below(LISTENING_WORDS);
         } else {
             wait_for_wake();
         }
@@ -346,14 +359,10 @@ static void handle(const item_t *item)
         break;
     case NOTE_WIFI_UP:
         if (state != WAITING) break;
-        clear_words();
-        show_mood(MOOD_HAPPY);
-        show_words("", "Connected to Wi-Fi");
-        notice_over = now() + GOOD_NEWS_TIME;
+        tell_you(MOOD_HAPPY, "Connected to Wi-Fi", GOOD_NEWS_TIME);
         break;
     case NOTE_WIFI_DOWN:
-        if (state == WAITING) say_below(LOOKING);
-        break;
+        break;                     // home shows it, in place of the weather
     }
 }
 
@@ -366,21 +375,16 @@ static void every_moment(void)     // about ten times a second
     }
     if (notice_over && now() > notice_over) {
         notice_over = 0;
-        if (state == WAITING) {
-            say_below(wifi_is_up() ? "" : LOOKING);
-            show_mood(MOOD_IDLE);
-        }
+        if (state == WAITING) show_scene(SCENE_HOME, MOOD_IDLE);
     }
     if (state != LISTENING && state != RINGING && timers_due(&ring)) {
         start_ringing();
         return;
     }
-    char words[16] = "";
-    if (state != RINGING) timers_words(words, sizeof(words));
-    if (state != RINGING && !notice_over && strcmp(words, shown) != 0) {
-        strcpy(shown, words);
-        show_words(words, below);
-    }
+    timers_view_t timers = timers_view();
+    show_timers(&timers);
+    weather_tick(state == WAITING && wifi_is_up());
+    show_weather(weather(), wifi_is_up());
 
     static int64_t report;
     if (now() - report > 60000) {
@@ -412,11 +416,11 @@ void state_start(void)
     tzset();
     ESP_LOGI(TAG, "Started, reset reason %d", esp_reset_reason());   // see esp_reset_reason_t
     timers_init();
+    weather_init();
     speaker_init();
 
     if (settings_complete()) {
         link_init();
-        say_below(LOOKING);
         wifi_join();
         ears_init();
     } else {

@@ -223,15 +223,21 @@ bool timers_due(ring_t *ring)
     return false;
 }
 
-void timers_words(char *text, size_t size)
+timers_view_t timers_view(void)
 {
-    // The timer that ends first, or else the stopwatch
-    int64_t s = -1;
-    for (int i = 0; i < MOST; i++)
-        if (list[i].kind == TIMER && (s < 0 || seconds_left(&list[i]) < s)) s = seconds_left(&list[i]);
-    if (s < 0 && (watch_started >= 0 || watch_total > 0)) s = watch_ms() / 1000;
-
-    if (s < 0) text[0] = 0;
-    else if (s >= 3600) snprintf(text, size, "%d:%02d:%02d", (int)(s / 3600), (int)(s / 60 % 60), (int)(s % 60));
-    else snprintf(text, size, "%d:%02d", (int)(s / 60), (int)(s % 60));
+    timers_view_t v = { .seconds = -1 };
+    for (int i = 0; i < MOST; i++) {
+        const entry_t *e = &list[i];
+        if (e->kind == TIMER && (v.seconds < 0 || seconds_left(e) < v.seconds)) {
+            v.seconds = seconds_left(e);
+            strlcpy(v.label, e->label, sizeof(v.label));
+        } else if ((e->kind == ONCE || e->kind == WEEKLY) && (!v.alarm || e->rings_at < v.alarm)) {
+            v.alarm = e->rings_at;
+        }
+    }
+    if (v.seconds < 0 && (watch_started >= 0 || watch_total > 0)) {
+        v.stopwatch = true;
+        v.seconds = watch_ms() / 1000;
+    }
+    return v;
 }

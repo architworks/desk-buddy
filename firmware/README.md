@@ -15,13 +15,15 @@ The messages to and from the server are described in `../protocol/README.md`.
 
 | File in `main/` | What it does |
 |---|---|
-| `buddy.c` | Starts everything, reads the button and draws each frame |
+| `buddy.c` | Starts everything, reads the button and keeps the screen moving |
 | `state.c` | Decides what to do next: wait, listen, think, speak or ring |
 | `ears.c` | The microphone, the wake word, and noticing when you stop talking |
 | `speaker.c` | Plays the answers and the ringing |
 | `link.c` | The connection to the server |
 | `wifi.c` | Joins the Wi-Fi, and joins again if it drops |
 | `timers.c` | Timers, alarms and the stopwatch |
+| `weather.c` | Gets the weather from the server every 15 minutes |
+| `ui.c`, `icons.c` | The screens: what goes where, and how one turns into the next |
 | `settings.c` | What the board remembers when it is off |
 | `setup_page.c`, `setup.html` | The page for entering your Wi-Fi with a phone |
 | `text.c`, `font.c` | Words on the screen. `tools/make_font.py` makes `font.c` |
