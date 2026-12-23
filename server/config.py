@@ -18,6 +18,7 @@ class Settings:
     elevenlabs_api_key: str = ""
     elevenlabs_voice_id: str = ""
     voice_provider: str = "gemini"
+    conversation: str = "live"
     home: tuple[float, float] | None = None
     timezone: ZoneInfo = ZoneInfo("UTC")
     daily_limit_usd: float = 0.25
@@ -44,6 +45,10 @@ def load() -> Settings:
         problems.append("VOICE_PROVIDER must be gemini or elevenlabs")
     if provider == "elevenlabs" and not (get("ELEVENLABS_API_KEY") and get("ELEVENLABS_VOICE_ID")):
         problems.append("the ElevenLabs voice needs ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID")
+
+    conversation = get("CONVERSATION", "live").lower()
+    if conversation not in ("live", "steps"):
+        problems.append("CONVERSATION must be live or steps")
 
     timezone = ZoneInfo("UTC")
     try:
@@ -75,6 +80,7 @@ def load() -> Settings:
         elevenlabs_api_key=get("ELEVENLABS_API_KEY"),
         elevenlabs_voice_id=get("ELEVENLABS_VOICE_ID"),
         voice_provider=provider,
+        conversation=conversation,
         home=home,
         timezone=timezone,
         daily_limit_usd=limit,

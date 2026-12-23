@@ -15,7 +15,7 @@ UTC = ZoneInfo("UTC")
 
 @pytest.fixture
 def settings(tmp_path) -> Settings:
-    return Settings(gemini_api_key="fake", buddy_token="secret", database=tmp_path / "test.db")
+    return Settings(gemini_api_key="fake", buddy_token="secret", database=tmp_path / "test.db", conversation="steps")
 
 
 @pytest.fixture

@@ -16,6 +16,8 @@ from pydantic import BaseModel, Field, ValidationError
 import config
 import protocol
 from brain import Brain, Done, UsingTool
+from live import Live
+from live_session import LiveSession
 from memory import Memory
 from session import WAITING_WORDS, Session
 from spend import Spend
@@ -45,8 +47,8 @@ class ChatOut(BaseModel):
 
 
 def create_app(settings: config.Settings | None = None, brain: Brain | None = None,
-               voice: Voice | None = None) -> FastAPI:
-    """Build the server. Tests pass in a stand-in brain and voice."""
+               voice: Voice | None = None, live: Live | None = None) -> FastAPI:
+    """Build the server. Tests pass in a stand-in brain, voice and live model."""
 
     @asynccontextmanager
     async def life(app: FastAPI):
@@ -57,12 +59,14 @@ def create_app(settings: config.Settings | None = None, brain: Brain | None = No
             app.state.settings = s
             app.state.spend = spend = Spend(storage, s.daily_limit_usd, s.timezone)
             app.state.memory = Memory(storage)
-            app.state.brain = brain or Brain(s.gemini_api_key, spend, s.timezone, tools=[
+            tools = [
                 time_elsewhere,
                 calculate,
                 weather_tool(http, s.home, s.timezone),
                 search_tool(http, s.tavily_api_key, spend),
-            ])
+            ]
+            app.state.brain = brain or Brain(s.gemini_api_key, spend, s.timezone, tools)
+            app.state.live = live or Live(s.gemini_api_key, spend, s.timezone, tools)
             app.state.voice = Remembering(voice or make_voice(s, http, spend), WAITING_WORDS)
             yield
         storage.close()
@@ -130,8 +134,10 @@ def create_app(settings: config.Settings | None = None, brain: Brain | None = No
             await socket.close(4001, "wrong protocol")
             return
 
-        log.info("Board connected, firmware %s", hello.firmware)
-        await Session(socket, app.state.brain, app.state.voice, app.state.memory, app.state.spend).run()
+        log.info("Board connected, firmware %s, conversation: %s", hello.firmware, s.conversation)
+        parts = (socket, app.state.brain, app.state.voice, app.state.memory, app.state.spend)
+        session = LiveSession(*parts, app.state.live) if s.conversation == "live" else Session(*parts)
+        await session.run()
         log.info("Board disconnected")
 
     return app

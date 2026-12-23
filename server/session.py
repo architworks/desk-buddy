@@ -83,8 +83,9 @@ class Session:
         except ValueError:
             return
         if kind == p.MIC and turn == self.turn and self.recording is not None:
-            room = LONGEST_QUESTION - len(self.recording)
-            self.recording += samples[:room]
+            samples = samples[:LONGEST_QUESTION - len(self.recording)]
+            self.recording += samples
+            self.on_samples(samples)
 
     async def on_message(self, text: str) -> None:
         try:
@@ -98,6 +99,7 @@ class Session:
                 await self.stop_answering()  # speaking again interrupts the last reply
                 self.turn, self.recording = message.turn, bytearray()
                 self.followup = message.reason == "followup"
+                self.on_question()
             case p.ListenEnd() if message.turn == self.turn and self.recording is not None:
                 recording, self.recording = bytes(self.recording), None
                 self.start(message.turn, self.answer(message.turn, recording, self.followup))
@@ -115,6 +117,12 @@ class Session:
                 if self.recording is None and not self.busy():
                     turn = next(self.server_turns)
                     self.start(turn, self.announce(turn, message))
+
+    def on_question(self) -> None:
+        """A question starts. The Live 1 version listens along from here."""
+
+    def on_samples(self, samples: bytes) -> None:
+        """A piece of the question came in."""
 
     # --- Answering ---
 
@@ -223,6 +231,9 @@ class Session:
 
         # Without an answer there is nothing to follow up, so it needs "Hey Buddy" again
         await self.send("reply.end", turn=turn, listen=done is not None)
+        self.report(turn, speaker, before, recording, followup)
+
+    def report(self, turn: int, speaker: "Speaker", before: float, recording: bytes, followup: bool) -> None:
         log.info(
             "Turn %d: first sound after %s, cost $%.4f, today $%.4f", turn,
             f"{speaker.first_sound:.1f} s" if speaker.first_sound else "never",

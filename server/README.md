@@ -7,7 +7,9 @@ and the server sends back a mood, words and a voice.
 |---|---|
 | `app.py` | The front door: `/ws` for the board, `/chat` for typing, `/health` |
 | `session.py` | One conversation with the board: recording, answering, interrupting |
-| `brain.py` | The agent. The only file that knows about LangChain |
+| `live_session.py` | The same, answered by Gemini Live 1 |
+| `live.py` | Gemini Live 1: hears, uses tools and speaks. The only file that knows about the Live API |
+| `brain.py` | The agent for answering in steps. The only file that knows about LangChain |
 | `tools/` | What the agent can do, one file each |
 | `voice.py` | Text to speech, with Gemini or ElevenLabs |
 | `memory.py` | The running conversation: recent turns in full, older ones summarised |
@@ -47,6 +49,17 @@ python scripts/fake_board.py
 Use headphones if Buddy's voice sets off the follow-up listening. To type
 instead, open http://127.0.0.1:8000/docs, click **Authorize** and paste your
 `BUDDY_TOKEN`.
+
+## Two ways to hold a conversation
+
+`CONVERSATION` in `.env` picks one. Restart the server after changing it.
+
+- `live` (the default): Gemini Live 1 hears the question while you speak and answers in its own voice. About 0.5 cents
+  an answer, with the first sound after 1 to 2 seconds.
+- `steps`: one model writes the answer, a second judges if it was meant for Buddy, and a third speaks it. About 0.2
+  cents an answer, with the first sound after about 3 seconds.
+
+If Live 1 fails before it has said or done anything, that question is answered in steps. Typing on `/chat` always is.
 
 ## Test it
 
