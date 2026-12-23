@@ -12,6 +12,7 @@ import brain as brain_module
 from brain import MOST_CALLS, Brain, Done, Heard, Mood, NoAnswer, Sentence, UsingTool, Written
 from memory import Context
 from tools.calculator import calculate
+from tools.weather import show_weather
 from voice import GeminiVoice
 
 REPLY = "[excited] That is 269.82 exactly. Quite a discount, isn't it?"
@@ -116,6 +117,23 @@ def test_a_broken_tool_is_explained_to_gemini(gemini, spend):
     assert isinstance(pieces[-1], Done)
     assert "The tool failed (ConnectionError)" in json.dumps(gemini.asked[1])
     assert "secret address" not in json.dumps(gemini.asked[1])
+
+
+def test_a_tool_can_reach_the_screen(gemini, spend):
+    shown = []
+
+    async def get_weather() -> str:
+        """The weather."""
+        show_weather.get()({"temp": 12})
+        return "12 °C"
+
+    async def look_up():
+        show_weather.set(shown.append)
+        brain = Brain("fake", spend, UTC, [get_weather], base_url=gemini.url)
+        return [piece async for piece in brain.answer("weather?", Context())]
+    gemini.answers = [tool_call("get_weather", {}), words(REPLY)]
+    asyncio.run(look_up())
+    assert shown == [{"temp": 12}]
 
 
 def test_a_confused_agent_is_stopped(gemini, spend):

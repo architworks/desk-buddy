@@ -148,6 +148,7 @@ def create_app(settings: config.Settings | None = None, brain: Brain | None = No
         log.info("Board connected, firmware %s, conversation: %s", hello.firmware, s.conversation)
         parts = (socket, app.state.brain, app.state.voice, app.state.memory, app.state.spend)
         session = LiveSession(*parts, app.state.live) if s.conversation == "live" else Session(*parts)
+        session.screens = hello.screens
         await session.run()
         log.info("Board disconnected")
 

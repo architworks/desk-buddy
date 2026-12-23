@@ -39,6 +39,7 @@ class Hello(BaseModel):
     type: Literal["hello"]
     protocol: int
     firmware: str = Field(max_length=40)
+    screens: list[str] = []  # the pages it can open when asked
 
 
 class ListenStart(BaseModel):

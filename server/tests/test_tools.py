@@ -1,6 +1,7 @@
 import asyncio
 import json
 from datetime import date, datetime
+from typing import get_args
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -11,10 +12,11 @@ import spend as money
 from tools import weather
 from tools.calculator import calculate
 from tools.clock import clock_rule, time_elsewhere
+from tools.screen import screen_tools
 from tools.search import search_tool
-from tools.volume import volume_tool
 from tools.timers import timer_tools
-from tools.weather import HomeWeather, weather_tool, which_day
+from tools.volume import volume_tool
+from tools.weather import HomeWeather, day_name, show_weather, weather_tool, which_day
 
 
 @pytest.mark.parametrize("sum, answer", [
@@ -54,7 +56,7 @@ def forecast(request):
         found = [{"name": "Paris", "country": "France", "latitude": 48.9, "longitude": 2.4, "timezone": "Europe/Paris"}]
         return httpx.Response(200, json={"results": found} if name == "Paris" else {})
     return httpx.Response(200, json={
-        "current": {"temperature_2m": 11.6, "weather_code": 2},
+        "current": {"temperature_2m": 11.6, "weather_code": 2, "is_day": 0},
         "daily": {"weather_code": [61], "temperature_2m_max": [14.2], "temperature_2m_min": [8.0],
                   "precipitation_probability_max": [70]},
     })
@@ -72,6 +74,27 @@ def test_weather():
 
 def test_weather_without_home():
     assert "isn't set" in asyncio.run(weather_tool(web(forecast), None, UTC)())
+
+
+def test_the_weather_he_looks_up_goes_to_the_screen():
+    get, shown = weather_tool(web(forecast), home=(51.5, -0.1), timezone=UTC), []
+
+    async def look_up():
+        show_weather.set(shown.append)
+        await get()
+        await get("tomorrow", "Paris")
+        await get(city="Zzz")
+    asyncio.run(look_up())
+    assert shown == [
+        {"day": "Today", "city": "", "sky": "partly_cloudy", "daylight": False, "temp": 12, "high": 14, "low": 8, "rain": 70},
+        {"day": "Tomorrow", "city": "Paris", "sky": "rain", "daylight": True, "temp": None, "high": 14, "low": 8, "rain": 70},
+    ]
+
+
+def test_day_name():
+    wednesday = date(2026, 12, 23)
+    names = [day_name(date(2026, 12, day), wednesday) for day in (23, 24, 27, 30)]
+    assert names == ["Today", "Tomorrow", "Sunday", "30 December"]
 
 
 def home_forecast(request):
@@ -188,6 +211,20 @@ def test_clock_rule():
     assert clock_rule("Asia/Kolkata") == "IST-5:30"
     assert clock_rule("Europe/London") == "GMT0BST,M3.5.0/1,M10.5.0"
     assert clock_rule("Nowhere/Land") == ""
+
+
+def test_pages():
+    sent = []
+
+    async def send(name, args):
+        sent.append((name, args))
+        return "Done."
+
+    assert screen_tools(send, []) == [] and screen_tools(send, ["games"]) == []
+    [show_page] = screen_tools(send, ["home", "weather", "games"])
+    assert get_args(show_page.__annotations__["page"]) == ("weather", "home")  # Gemini only gets to see these
+    asyncio.run(show_page("weather"))
+    assert sent == [("screen.show", {"page": "weather"})]
 
 
 def test_volume():

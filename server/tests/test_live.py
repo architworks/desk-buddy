@@ -18,6 +18,7 @@ from conftest import UTC
 from live import Face, Finished, Live, NoSound, Sound, Words, so_far
 from memory import Context
 from session import WAITING_WORDS
+from tools.weather import show_weather
 from test_server import RIGHT, SECOND, FakeBrain, FakeVoice, ask, until
 
 TONE = b"\x05\x00" * 1001
@@ -215,10 +216,14 @@ class FakeLive:
                 yield UsingTool("set_timer")
                 said = await board_tools[0](minutes=10, label="pasta")
                 used = [{"name": "set_timer", "args": {}, "result": said}]
+            if self.behaviour == "page":
+                show_page = {tool.__name__: tool for tool in board_tools}.get("show_page")
+                said = await show_page("weather") if show_page else "I have no pages."
             yield Face("excited")
             if self.behaviour == "slow":
                 yield UsingTool("search_web")
                 yield UsingTool("get_weather")
+                show_weather.get()({"day": "Today", "temp": 12})
             yield Words(said[:8])
             yield Sound(TONE)
             if self.behaviour == "breaks off":
@@ -287,6 +292,22 @@ def test_a_timer_is_confirmed_by_the_board(server, board):
     assert "Done." in [m["text"] for m in messages if m["type"] == "reply.text"][0]
 
 
+def test_a_page_opens_only_on_a_board_that_has_it(server, board):
+    server.live.behaviour = "page"
+    ask(board)
+    messages, _ = until(board, "reply.end")
+    assert "I have no pages." in [m.get("text") for m in messages]
+
+    with server.websocket_connect("/ws", headers=RIGHT) as ws:
+        ws.send_json({"type": "hello", "protocol": 1, "firmware": "new", "screens": ["weather", "home", "games"]})
+        assert ws.receive_json()["type"] == "hello"
+        ask(ws)
+        messages, _ = until(ws, "command")
+        assert messages[-1]["name"] == "screen.show" and messages[-1]["args"] == {"page": "weather"}
+        ws.send_json({"type": "command.result", "id": messages[-1]["id"], "ok": True})
+        until(ws, "reply.end")
+
+
 def test_a_slow_tool_fills_the_silence(server, board):
     server.live.behaviour = "slow"
     ask(board)
@@ -295,6 +316,8 @@ def test_a_slow_tool_fills_the_silence(server, board):
     assert texts[0] in WAITING_WORDS and texts[1:] == ["It is sunny.", "Enjoy it!"]
     assert [m["mood"] for m in messages if m["type"] == "reply.start"] == ["curious", "excited"]
     assert messages[1] == {"type": "status", "turn": 1, "state": "using_tool"}  # before it looks like talking
+    card = messages.index({"type": "weather", "turn": 1, "day": "Today", "temp": 12})
+    assert card < [m.get("mood") for m in messages].index("excited")
 
 
 def test_if_live_fails_it_answers_in_steps(server, board, caplog):

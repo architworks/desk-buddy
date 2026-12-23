@@ -16,8 +16,7 @@ import protocol as p
 from brain import NOT_DONE, Reply, UsingTool
 from live import Face, Finished, Live, Sound, Words
 from session import ANSWER_WAIT, SHORTEST_QUESTION, SLOW_TOOLS, WAITING_WORDS, BoardGone, Session, Speaker
-from tools.timers import timer_tools
-from tools.volume import volume_tool
+from tools.weather import show_weather
 
 HEAD_START = int(0.3 * p.SPEAKER_RATE) * 2  # bytes of sound to have before it starts, so it doesn't stutter
 
@@ -60,7 +59,8 @@ class LiveSession(Session):
             while (samples := await mic.get()) is not None:
                 yield samples
 
-        board_tools = [*timer_tools(self.command, self.brain.timezone), volume_tool(self.command)]
+        board_tools = self.board_tools(self.command)
+        show_weather.set(pieces.put_nowait)
         try:
             answer = self.live.converse(question(), self.memory.context(), followup, board_tools)
             async with contextlib.aclosing(answer):
@@ -100,6 +100,8 @@ class LiveSession(Session):
                             if name in SLOW_TOOLS and not waiting_said:
                                 waiting_said = True
                                 speaker.add(random.choice(WAITING_WORDS))
+                        case dict() as weather:
+                            await self.send("weather", turn=turn, **weather)
                         case Finished() as done:
                             pass
                         case Exception() as error:
@@ -166,7 +168,7 @@ class LiveSpeaker(Speaker):
                 case Words():
                     *sentences, words = re.split(r"(?<=[.!?])\s+", words + piece.text)
                     for sentence in sentences:
-                        await self.session.send("reply.text", turn=self.turn, text=sentence.strip())
+                        await self.send_text(sentence.strip())
                 case Sound():
                     left += piece.samples
                     playing = playing or len(left) >= HEAD_START
@@ -176,10 +178,10 @@ class LiveSpeaker(Speaker):
                         await self.send_frame(left[:p.SPEAKER_FRAME_BYTES])
                         left = left[p.SPEAKER_FRAME_BYTES:]
                 case str():
-                    await self.session.send("reply.text", turn=self.turn, text=piece)
+                    await self.send_text(piece)
                     await self.say(piece, face)  # with the other voice model
         if words.strip():
-            await self.session.send("reply.text", turn=self.turn, text=words.strip())
+            await self.send_text(words.strip())
         left = left[: len(left) // 2 * 2]
         for start in range(0, len(left), p.SPEAKER_FRAME_BYTES):
             await self.send_frame(left[start:start + p.SPEAKER_FRAME_BYTES])

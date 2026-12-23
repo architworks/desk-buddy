@@ -11,6 +11,7 @@ import math
 import random
 import time
 import wave
+from collections.abc import Callable
 
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
@@ -19,8 +20,10 @@ import protocol as p
 from brain import Brain, Done, Heard, Mood, NoAnswer, Sentence, UsingTool
 from memory import Context, Memory
 from spend import Spend
-from tools.timers import timer_tools
+from tools.screen import screen_tools
+from tools.timers import Send, timer_tools
 from tools.volume import volume_tool
+from tools.weather import show_weather
 from voice import Voice
 
 LONGEST_QUESTION = 16 * p.MIC_RATE * 2  # bytes: the board stops at 15 s, plus a little
@@ -48,6 +51,7 @@ class Session:
         self.voice = voice
         self.memory = memory
         self.spend = spend
+        self.screens: list[str] = []  # the pages the board can open
         self.turn = 0  # the question being recorded
         self.recording: bytearray | None = None
         self.answering: asyncio.Task | None = None
@@ -187,6 +191,8 @@ class Session:
         done, mood, waiting_said = None, "happy", False
         sound, context = to_wav(recording), self.memory.context()
         judging = asyncio.create_task(self.listen(sound, context, followup))
+        found: list[dict] = []  # weather for the screen
+        show_weather.set(found.append)
 
         async def command(name: str, args: dict) -> str:
             if not (await asyncio.shield(judging)).answer:
@@ -194,12 +200,14 @@ class Session:
             return await self.command(name, args)
         try:
             async with asyncio.timeout(ANSWER_WAIT):
-                board_tools = [*timer_tools(command, self.brain.timezone), volume_tool(command)]
+                board_tools = self.board_tools(command)
                 try:
                     async with contextlib.aclosing(self.brain.answer(sound, context, board_tools)) as pieces:
                         async for piece in pieces:
                             if not (await asyncio.shield(judging)).answer:
                                 break
+                            while found:
+                                await self.send("weather", turn=turn, **found.pop(0))
                             match piece:
                                 case UsingTool():
                                     await self.send("status", turn=turn, state="using_tool")
@@ -239,6 +247,9 @@ class Session:
             f"{speaker.first_sound:.1f} s" if speaker.first_sound else "never",
             self.spend.today() - before, self.spend.today(),
         )
+        # Collected to find out how well the words on the screen can follow the voice
+        log.info("Turn %d: %d words in %.1f s of sound, sentences sent at %s", turn, speaker.words, speaker.sound_sent,
+                 ", ".join(f"{at:.1f}" for at in speaker.text_sent_at) or "never")
         # Collected to find out if loudness can tell someone at the desk from talk across the room
         log.info("Turn %d: %s, %.0f dB loud", turn, "a follow-up" if followup else "a question", loudness(recording))
 
@@ -255,6 +266,9 @@ class Session:
         await self.send("reply.end", turn=turn, listen=False)
 
     # --- Talking to the board ---
+
+    def board_tools(self, send: Send) -> list[Callable]:
+        return [*timer_tools(send, self.brain.timezone), volume_tool(send), *screen_tools(send, self.screens)]
 
     async def command(self, name: str, args: dict) -> str:
         """Ask the board to do something, and wait to hear whether it did."""
@@ -299,6 +313,8 @@ class Speaker:
         self.first_sound: float | None = None
         self.sound_sent = 0.0  # seconds
         self.voice_works = True
+        self.words = 0
+        self.text_sent_at: list[float] = []  # seconds of sound that had been sent by then
 
     def say_soon(self, text: str, mood: str) -> None:
         self.sentences.put_nowait((text, mood))
@@ -314,7 +330,7 @@ class Speaker:
             if mood != face:
                 await self.session.send("reply.start", turn=self.turn, mood=mood)
                 face = mood
-            await self.session.send("reply.text", turn=self.turn, text=text)
+            await self.send_text(text)
             if text in WAITING_WORDS:  # has to be said at once
                 await self.say(text, mood)
                 next_one = await self.sentences.get()
@@ -324,7 +340,7 @@ class Speaker:
             try:
                 async with asyncio.timeout(GATHER):
                     while (next_one := await self.sentences.get()) is not None and next_one[1] == mood:
-                        await self.session.send("reply.text", turn=self.turn, text=next_one[0])
+                        await self.send_text(next_one[0])
                         text += " " + next_one[0]
             except TimeoutError:
                 late = True
@@ -353,6 +369,11 @@ class Speaker:
             log.error("The voice failed: %s %s", type(error).__name__, getattr(error, "code", ""))
             self.voice_works = False
             await self.session.fail(self.turn, "voice_down")
+
+    async def send_text(self, text: str) -> None:
+        self.words += len(text.split())
+        self.text_sent_at.append(self.sound_sent)
+        await self.session.send("reply.text", turn=self.turn, text=text)
 
     async def send_frame(self, samples: bytes) -> None:
         now = time.monotonic()

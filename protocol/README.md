@@ -15,8 +15,10 @@ refused before the connection opens. The board then sends `hello` within five
 seconds:
 
 ```json
-{"type": "hello", "protocol": 1, "firmware": "0.2.0"}
+{"type": "hello", "protocol": 1, "firmware": "0.2.0", "screens": ["weather", "timers", "home"]}
 ```
+
+`screens` are the pages the board can open when you ask Buddy to. Without it, Buddy can't open any.
 
 The server answers:
 
@@ -85,9 +87,15 @@ The server stays at most ten seconds of sound ahead of what has been played.
 | `status` `{turn, state}` | `thinking` or `using_tool` |
 | `reply.start` `{turn, mood}` | Show this face. Comes again if the mood changes during the answer. The names match `firmware/main/moods.c` |
 | `reply.text` `{turn, text}` | One sentence. Its sound follows, and may be joined to the next sentence's |
+| `weather` `{turn, day, city, sky, daylight, temp, high, low, rain}` | Buddy looked this up for his answer, so the screen can show it. See below |
 | `reply.end` `{turn, listen}` | Done. If `listen` is true, listen for a follow-up |
 | `command` `{id, name, args}` | Do something: see below |
 | `error` `{turn, code}` | The turn is over, except after `voice_down`, where the words still come |
+
+`weather` comes after `using_tool`, before the answer's own `reply.start`. `day` is what to show, such as `Today`,
+`Tomorrow`, `Sunday` or `2 January`. `city` is empty at home. `temp` is the temperature right now, so it is `null` unless
+the day is today. The rest is as in `/weather`. If Buddy looks up two days or two cities, it comes twice. A board that
+doesn't know this message ignores it.
 
 Error codes: `daily_limit`, `model_down`, `voice_down`, `not_understood`,
 `wrong_protocol`.
@@ -101,6 +109,10 @@ Error codes: `daily_limit`, `model_down`, `voice_down`, `not_understood`,
 | `timers.list` | none | A list of timers and alarms |
 | `timers.cancel` | `id` | none |
 | `volume` | `to` (0 to 100), or `by` (such as -20). Neither: only read it | `volume` |
+| `screen.show` | `page`: `weather`, `timers` or `home` | none |
 | `stopwatch.start`, `.stop`, `.reset`, `.read` | none | `seconds`, `running` |
+
+`screen.show` opens a page once Buddy has finished talking, and the board closes it again by itself after a while.
+`home` closes it at once.
 
 A timer or alarm is described as `{id, kind, label, rings_at, seconds_left}`.

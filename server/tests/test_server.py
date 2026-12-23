@@ -15,6 +15,7 @@ from app import create_app
 from brain import Done, Heard, Mood, NoAnswer, Reply, Sentence, UsingTool
 from conftest import UTC
 from session import WAITING_WORDS, loudness
+from tools.weather import show_weather
 
 RIGHT = {"Authorization": "Bearer secret"}
 SECOND = b"\x01\x00" * p.MIC_RATE
@@ -58,6 +59,7 @@ class FakeBrain:
                 said = await extra_tools[0](minutes=10, label="pasta")
             if self.behaviour == "slow":
                 yield UsingTool("get_weather")
+                show_weather.get()({"day": "Today", "temp": 12})
             yield Mood("happy")
             yield Sentence(said)
             yield Sentence("Enjoy it!")
@@ -216,6 +218,8 @@ def test_a_slow_tool_fills_the_silence(server, board):
         assert [m["mood"] for m in messages if m["type"] == "reply.start"] == ["curious", "happy"]
         words = [m["text"] for m in messages if m["type"] == "reply.text"]
         assert words[0] in WAITING_WORDS and words[1:] == ["It is sunny.", "Enjoy it!"]
+        assert [m for m in messages if m["type"] == "weather"] == [
+            {"type": "weather", "turn": turn, "day": "Today", "temp": 12}]
     # Each waiting phrase is made once, then kept
     waits = [text for text in server.voice.said if text in WAITING_WORDS]
     assert len(waits) == len(set(waits))

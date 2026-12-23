@@ -2,6 +2,8 @@
 
 import logging
 import time
+from collections.abc import Callable
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -34,6 +36,9 @@ HOURS_SHOWN = 14
 DAYS_SHOWN = 5
 FRESH = 10 * 60  # seconds before asking again
 
+# Gets what Buddy looked up, so that the screen can show it next to his answer. Each conversation sets its own
+show_weather: ContextVar[Callable[[dict], None] | None] = ContextVar("show_weather", default=None)
+
 log = logging.getLogger("uvicorn.error")
 
 
@@ -50,6 +55,12 @@ def which_day(day: str, today: date) -> date | None:
         return date.fromisoformat(day)
     except ValueError:
         return None
+
+
+def day_name(day: date, today: date) -> str:
+    """Today, Tomorrow, Sunday, or 2 January if that is over a week away."""
+    ahead = (day - today).days
+    return ("Today", "Tomorrow")[ahead] if ahead < 2 else f"{day:%A}" if ahead < 7 else f"{day.day} {day:%B}"
 
 
 def weather_tool(http: httpx.AsyncClient, home: tuple[float, float] | None, timezone: ZoneInfo):
@@ -82,18 +93,27 @@ def weather_tool(http: httpx.AsyncClient, home: tuple[float, float] | None, time
         answer = await http.get(FORECAST, params={
             "latitude": lat, "longitude": lon, "timezone": str(zone),
             "start_date": wanted.isoformat(), "end_date": wanted.isoformat(),
-            "current": "temperature_2m,weather_code",
+            "current": "temperature_2m,weather_code,is_day",
             "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
         })
         answer.raise_for_status()
         data = answer.json()
         daily = {key: values[0] for key, values in data["daily"].items()}
+        now = data["current"] if wanted == today else None
+        if show := show_weather.get():
+            show({
+                "day": day_name(wanted, today), "city": known[city]["name"] if city else "",
+                "sky": KIND.get(now["weather_code"] if now else daily["weather_code"], "cloudy"),
+                "daylight": bool(now["is_day"]) if now else True,
+                "temp": whole(now["temperature_2m"]) if now else None,
+                "high": whole(daily["temperature_2m_max"]), "low": whole(daily["temperature_2m_min"]),
+                "rain": whole(daily["precipitation_probability_max"]),
+            })
         parts = [f"{name}, {wanted:%A %d %B}: {SKY.get(daily['weather_code'], 'unknown sky')}"]
         parts.append(f"{daily['temperature_2m_min']:.0f} to {daily['temperature_2m_max']:.0f} °C")
         if daily["precipitation_probability_max"] is not None:
             parts.append(f"{daily['precipitation_probability_max']:.0f}% chance of rain or snow")
-        if wanted == today:
-            now = data["current"]
+        if now:
             parts.append(f"right now {now['temperature_2m']:.0f} °C and {SKY.get(now['weather_code'], 'unknown sky')}")
         return ", ".join(parts)
 
