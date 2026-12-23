@@ -413,6 +413,12 @@ static void every_moment(void)     // about ten times a second
     static int64_t report;
     if (now() - report > 60000) {
         report = now();
+        char clock[32];
+        time_t at = time(NULL);
+        struct tm t;
+        localtime_r(&at, &t);
+        strftime(clock, sizeof(clock), "%a %d %b %Y %H:%M:%S", &t);
+        ESP_LOGI(TAG, "The clock says %s", clock);
         ESP_LOGI(TAG, "Free memory: %u KB inside (lowest %u), %u KB in PSRAM",
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024,
                  (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024,
