@@ -106,7 +106,12 @@ Start every reply with your mood in square brackets, then the words you say, suc
 Your moods are: {moods}.
 When you call a tool, call it straight away and write nothing before it.
 
-It is now {now} at home (timezone {timezone})."""
+{here}"""
+
+
+def here_and_now(timezone: ZoneInfo, place: str) -> str:
+    where = f"You and your person live in {place}. " if place else ""
+    return f"{where}It is now {datetime.now(timezone):%A %d %B %Y, %H:%M} at home (timezone {timezone.key})."
 
 
 @dataclass
@@ -154,9 +159,10 @@ class NoAnswer(Exception):
 
 class Brain:
     def __init__(self, key: str, spend: money.Spend, timezone: ZoneInfo, tools: list[Callable],
-                 base_url: str | None = None):
+                 base_url: str | None = None, place: str = ""):
         self.spend = spend
         self.timezone = timezone
+        self.place = place
         self.tools = tools
         self.model = ChatGoogleGenerativeAI(
             model=money.CHAT_MODEL, api_key=key, base_url=base_url,
@@ -257,8 +263,6 @@ class Brain:
     async def _answer_once(
         self, message: bytes | str, context: Context, extra_tools: list[Callable], retry: bool,
     ) -> AsyncIterator[UsingTool | Mood | Sentence | Done]:
-        now = datetime.now(self.timezone).strftime("%A %d %B %Y, %H:%M")
-
         @wrap_model_call
         async def use_a_board_tool(request, handler):
             first = isinstance(request.messages[-1], HumanMessage)
@@ -267,7 +271,7 @@ class Brain:
         agent = create_agent(
             self.model,
             tools=[*self.tools, *extra_tools],
-            system_prompt=PERSONALITY.format(now=now, timezone=self.timezone, moods=", ".join(MOODS)),
+            system_prompt=PERSONALITY.format(here=here_and_now(self.timezone, self.place), moods=", ".join(MOODS)),
             middleware=[
                 ModelCallLimitMiddleware(run_limit=MOST_CALLS, exit_behavior="error"),
                 # A broken tool is reported to Gemini, which explains it in plain words

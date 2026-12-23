@@ -74,7 +74,7 @@ class FakeGoogle:
 
 def talk(spend, messages, context=None, followup=False, tools=(), board_tools=()):
     google = FakeGoogle(messages)
-    model = Live("fake", spend, UTC, list(tools))
+    model = Live("fake", spend, UTC, list(tools), "Paris, France")
     model.client = SimpleNamespace(aio=SimpleNamespace(live=google), _api_client=model.client._api_client)
 
     async def mic():
@@ -93,6 +93,7 @@ def test_an_answer(spend):
     assert google.sent == ["activity_start", "audio", "audio", "activity_end"]
     assert pieces == [Face("excited"), Words("Hi there!"), Sound(TONE),
                       Finished("Hello", "Hi there!", "excited", False, [])]
+    assert "You and your person live in Paris, France." in google.config.system_instruction
     assert google.responses[0].scheduling is None  # a silent one would leave Buddy without a word
 
 
@@ -194,6 +195,7 @@ def test_the_conversation_goes_along():
 class FakeLive:
     def __init__(self):
         self.behaviour = "reply"
+        self.words = "how is the weather"
         self.heard, self.followups, self.contexts = [], [], []
         self.stopped = 0
 
@@ -219,6 +221,8 @@ class FakeLive:
             if self.behaviour == "page":
                 show_page = {tool.__name__: tool for tool in board_tools}.get("show_page")
                 said = await show_page("weather") if show_page else "I have no pages."
+            if self.behaviour == "sleep":
+                await {tool.__name__: tool for tool in board_tools}["go_to_sleep"]()
             yield Face("excited")
             if self.behaviour == "slow":
                 yield UsingTool("search_web")
@@ -230,7 +234,7 @@ class FakeLive:
                 raise RuntimeError("private words")
             yield Words(said[8:])
             yield Sound(TONE)
-            yield Finished("how is the weather", said, "excited", False, used, self.behaviour == "false claim")
+            yield Finished(self.words, said, "excited", False, used, self.behaviour == "false claim")
         except asyncio.CancelledError:
             self.stopped += 1
             raise
@@ -306,6 +310,18 @@ def test_a_page_opens_only_on_a_board_that_has_it(server, board):
         assert messages[-1]["name"] == "screen.show" and messages[-1]["args"] == {"page": "weather"}
         ws.send_json({"type": "command.result", "id": messages[-1]["id"], "ok": True})
         until(ws, "reply.end")
+
+
+@pytest.mark.parametrize("behaviour, words", [("sleep", "night night"), ("reply", "You're wrong, go to sleep.")])
+def test_go_to_sleep_stops_the_listening(server, board, behaviour, words):
+    server.live.behaviour, server.live.words = behaviour, words
+    ask(board, 1, reason="followup")
+    messages, sound = until(board, "reply.end")
+    assert messages[-1]["listen"] is False and sound
+
+    server.live.behaviour, server.live.words = "reply", "how is the weather"
+    ask(board, 2)  # "Hey Buddy" wakes him
+    assert until(board, "reply.end")[0][-1]["listen"] is True
 
 
 def test_a_slow_tool_fills_the_silence(server, board):

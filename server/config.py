@@ -20,6 +20,7 @@ class Settings:
     voice_provider: str = "gemini"
     conversation: str = "live"
     home: tuple[float, float] | None = None
+    home_place: str = ""
     timezone: ZoneInfo = ZoneInfo("UTC")
     daily_limit_usd: float = 0.25
     database: Path = HERE / "buddy.db"
@@ -82,6 +83,7 @@ def load() -> Settings:
         voice_provider=provider,
         conversation=conversation,
         home=home,
+        home_place=get("HOME_PLACE"),
         timezone=timezone,
         daily_limit_usd=limit,
     )

@@ -65,8 +65,8 @@ def create_app(settings: config.Settings | None = None, brain: Brain | None = No
                 weather_tool(http, s.home, s.timezone),
                 search_tool(http, s.tavily_api_key, spend),
             ]
-            app.state.brain = brain or Brain(s.gemini_api_key, spend, s.timezone, tools)
-            app.state.live = live or Live(s.gemini_api_key, spend, s.timezone, tools)
+            app.state.brain = brain or Brain(s.gemini_api_key, spend, s.timezone, tools, place=s.home_place)
+            app.state.live = live or Live(s.gemini_api_key, spend, s.timezone, tools, s.home_place)
             app.state.weather = HomeWeather(http, s.home, s.timezone) if s.home else None
             app.state.voice = Remembering(voice or make_voice(s, http, spend), WAITING_WORDS)
             yield

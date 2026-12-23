@@ -21,6 +21,7 @@ from brain import Brain, Done, Heard, Mood, NoAnswer, Sentence, UsingTool
 from memory import Context, Memory
 from spend import Spend
 from tools.screen import screen_tools
+from tools.sleep import sleep_tool, told_to_sleep
 from tools.timers import Send, timer_tools
 from tools.volume import volume_tool
 from tools.weather import show_weather
@@ -56,6 +57,7 @@ class Session:
         self.recording: bytearray | None = None
         self.answering: asyncio.Task | None = None
         self.answering_turn = 0
+        self.asleep = False  # told to go to sleep, so it doesn't listen for a follow-up
         self.followup = False  # this question came without "Hey Buddy"
         self.tidying: asyncio.Task | None = None
         self.commands: dict[int, asyncio.Future] = {}
@@ -103,6 +105,7 @@ class Session:
                 await self.stop_answering()  # speaking again interrupts the last reply
                 self.turn, self.recording = message.turn, bytearray()
                 self.followup = message.reason == "followup"
+                self.asleep = False
                 self.on_question()
             case p.ListenEnd() if message.turn == self.turn and self.recording is not None:
                 recording, self.recording = bytes(self.recording), None
@@ -237,8 +240,8 @@ class Session:
                 with contextlib.suppress(asyncio.CancelledError):
                     await speaking
 
-        # Without an answer there is nothing to follow up, so it needs "Hey Buddy" again
-        await self.send("reply.end", turn=turn, listen=done is not None)
+        heard = "" if judging.cancelled() or not judging.done() else judging.result().words
+        await self.end_reply(turn, done is not None, heard)
         self.report(turn, speaker, before, recording, followup)
 
     def report(self, turn: int, speaker: "Speaker", before: float, recording: bytes, followup: bool) -> None:
@@ -268,7 +271,18 @@ class Session:
     # --- Talking to the board ---
 
     def board_tools(self, send: Send) -> list[Callable]:
-        return [*timer_tools(send, self.brain.timezone), volume_tool(send), *screen_tools(send, self.screens)]
+        return [*timer_tools(send, self.brain.timezone), volume_tool(send), *screen_tools(send, self.screens),
+                sleep_tool(self.fall_asleep)]
+
+    def fall_asleep(self) -> None:
+        self.asleep = True
+
+    async def end_reply(self, turn: int, answered: bool, heard: str) -> None:
+        """Listen for a follow-up, unless there was no answer to follow up or Buddy was told to go to sleep."""
+        asleep = self.asleep or told_to_sleep(heard)
+        if answered and asleep:
+            log.info("Turn %d: told to go to sleep", turn)
+        await self.send("reply.end", turn=turn, listen=answered and not asleep)
 
     async def command(self, name: str, args: dict) -> str:
         """Ask the board to do something, and wait to hear whether it did."""

@@ -30,6 +30,7 @@ class FakeBrain:
         self.compacted = 0
         self.behaviour = "reply"
         self.for_buddy = True
+        self.words = "how is the weather"
         self.judged = 0
 
     async def listen(self, recording, context, followup):
@@ -39,7 +40,7 @@ class FakeBrain:
             raise ConnectionError
         if self.behaviour == "silence":
             return Heard("", False)
-        return Heard("how is the weather", self.for_buddy or not followup)
+        return Heard(self.words, self.for_buddy or not followup)
 
     async def compact(self, context):
         self.compacted += 1
@@ -60,6 +61,8 @@ class FakeBrain:
             if self.behaviour == "slow":
                 yield UsingTool("get_weather")
                 show_weather.get()({"day": "Today", "temp": 12})
+            if self.behaviour == "sleep":
+                await {tool.__name__: tool for tool in extra_tools}["go_to_sleep"]()
             yield Mood("happy")
             yield Sentence(said)
             yield Sentence("Enjoy it!")
@@ -208,6 +211,18 @@ def test_a_broken_voice_still_shows_the_words(server, board):
     assert [m["text"] for m in messages if m["type"] == "reply.text"] == ["It is sunny.", "Enjoy it!"]
     assert [m["code"] for m in messages if m["type"] == "error"] == ["voice_down"]
     assert sound == b""
+
+
+@pytest.mark.parametrize("behaviour, words", [("sleep", "night night"), ("reply", "You're wrong, go to sleep.")])
+def test_go_to_sleep_stops_the_listening(server, board, behaviour, words):
+    server.brain.behaviour, server.brain.words = behaviour, words
+    ask(board, 1, reason="followup")
+    messages, sound = until(board, "reply.end")
+    assert messages[-1]["listen"] is False and sound
+
+    server.brain.behaviour, server.brain.words = "reply", "how is the weather"
+    ask(board, 2)  # "Hey Buddy" wakes him
+    assert until(board, "reply.end")[0][-1]["listen"] is True
 
 
 def test_a_slow_tool_fills_the_silence(server, board):

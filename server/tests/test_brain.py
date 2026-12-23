@@ -89,6 +89,14 @@ def test_recording_tool_and_reply_together(gemini, spend):
     assert spend.today() == pytest.approx((2000 * 0.30 + (10 + 10 * len(words(REPLY))) * 2.50) / 1e6)
 
 
+def test_it_knows_where_home_is(gemini, spend):
+    gemini.answers = [words(REPLY), words(REPLY)]
+    ask(Brain("fake", spend, UTC, [], base_url=gemini.url, place="Paris, France"), "where are we?")
+    ask(Brain("fake", spend, UTC, [], base_url=gemini.url), "where are we?")
+    known, unknown = (json.dumps(asked["systemInstruction"]) for asked in gemini.asked)
+    assert "You and your person live in Paris, France. It is now" in known and "live in" not in unknown
+
+
 def test_compacting(gemini, spend):
     brain = Brain("fake", spend, UTC, [], base_url=gemini.url)
     turns = [(f"question {i}", f"answer {i}", []) for i in range(10)]

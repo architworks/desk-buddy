@@ -134,8 +134,7 @@ class LiveSession(Session):
         if not done.quiet and done.heard and not done.false_claim:  # it would learn from its own mistake
             self.memory.add(done.heard, Reply(done.mood, done.said).tagged(), done.used)
             self.tidying = asyncio.create_task(self.memory.compact(self.brain))
-        # Without an answer there is nothing to follow up, so it needs "Hey Buddy" again
-        await self.send("reply.end", turn=turn, listen=not done.quiet)
+        await self.end_reply(turn, not done.quiet, done.heard)
         self.report(turn, speaker, before, recording, followup)
 
 

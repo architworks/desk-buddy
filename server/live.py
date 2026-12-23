@@ -11,7 +11,6 @@ import inspect
 import logging
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
-from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from google import genai
@@ -19,7 +18,7 @@ from google.genai import types
 
 import protocol as p
 import spend as money
-from brain import CHARACTER, CLAIM, MOOD_TAG, MOODS, UsingTool, is_echo, only_noise
+from brain import CHARACTER, CLAIM, MOOD_TAG, MOODS, UsingTool, here_and_now, is_echo, only_noise
 from memory import Context
 from voice import GEMINI_VOICE_NAME
 
@@ -42,7 +41,7 @@ Timers, alarms, the stopwatch and your volume only change when you call their to
 Never say it is done unless the tool just told you it worked.
 {who}
 
-It is now {now} at home (timezone {timezone})."""
+{here}"""
 
 AFTER_WAKE = """You were just called by name, so this is for you. Only if there are no words at all, call stay_quiet and
 say nothing."""
@@ -84,10 +83,12 @@ class NoSound(Exception):
 
 
 class Live:
-    def __init__(self, key: str, spend: money.Spend, timezone: ZoneInfo, tools: list[Callable]):
+    def __init__(self, key: str, spend: money.Spend, timezone: ZoneInfo, tools: list[Callable],
+                 place: str = ""):
         self.client = genai.Client(api_key=key, http_options={"api_version": "v1beta"})
         self.spend = spend
         self.timezone = timezone
+        self.place = place
         self.tools = tools
 
     async def converse(
@@ -218,7 +219,7 @@ class Live:
             response_modalities=["AUDIO"],
             system_instruction=PERSONALITY.format(
                 who=FOLLOWUP if followup else AFTER_WAKE,
-                now=datetime.now(self.timezone).strftime("%A %d %B %Y, %H:%M"), timezone=self.timezone.key,
+                here=here_and_now(self.timezone, self.place),
             ) + so_far(context),
             tools=[types.Tool(function_declarations=declared)],
             speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(

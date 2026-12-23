@@ -14,6 +14,7 @@ from tools.calculator import calculate
 from tools.clock import clock_rule, time_elsewhere
 from tools.screen import screen_tools
 from tools.search import search_tool
+from tools.sleep import told_to_sleep
 from tools.timers import timer_tools
 from tools.volume import volume_tool
 from tools.weather import HomeWeather, day_name, show_weather, weather_tool, which_day
@@ -225,6 +226,16 @@ def test_pages():
     assert get_args(show_page.__annotations__["page"]) == ("weather", "home")  # Gemini only gets to see these
     asyncio.run(show_page("weather"))
     assert sent == [("screen.show", {"page": "weather"})]
+
+
+@pytest.mark.parametrize("heard, told", [
+    ("Go to sleep.", True), ("You're wrong, go to sleep", True), ("Okay buddy go to sleep now", True),
+    ("Can you go back to sleep?", True), ("You should go to bed", True), ("Please stop listening.", True),
+    ("I should go to sleep", False), ("When do dogs go to sleep?", False), ("Don't go to sleep", False),
+    ("Wake me up before I go to sleep", False), ("What time should I go to bed?", False), ("", False),
+])
+def test_told_to_sleep(heard, told):
+    assert told_to_sleep(heard) is told
 
 
 def test_volume():
