@@ -36,6 +36,7 @@ static float breath;                  // where we are in the breathing cycle
 static float pose_time;               // how long we have been in this mood
 static float next_blink = 2, blink_time = -1;
 static float next_glance = 1.5f;
+static float talk;                    // how far speaking opens the mouth, 0 to 1
 
 // ---- From the mood table to numbers -----------------------------------
 
@@ -108,6 +109,12 @@ const char *face_mood_name(mood_t m) { return mood_table[m].name; }
 static float between(float low, float high)   // a random number from low to high
 {
     return low + (high - low) * (esp_random() & 0xFFFF) / 65535.0f;
+}
+
+// Opens fast and closes slower, like a real mouth
+void face_talk(float loudness, float dt)
+{
+    talk += (loudness - talk) * fminf(dt * (loudness > talk ? 30 : 12), 1);
 }
 
 void face_update(float dt)
@@ -203,8 +210,15 @@ void face_draw(void)
     if (f->size > 0.03f) {
         float mx = x + f->mouth_x, my = y + 38 + f->mouth_y;
         dot_t mouth[DOTS];
-        for (int i = 0; i < DOTS; i++)
-            mouth[i] = (dot_t){ mx + f->mouth.dot[i].x * f->size, my + f->mouth.dot[i].y * f->size };
+        for (int i = 0; i < DOTS; i++) {
+            // The dots along the bottom drop when speaking, most in the middle
+            float drop = 0;
+            if (i >= DOTS / 2) {
+                float along = (i - DOTS / 2) / (DOTS / 2 - 1.0f);
+                drop = 40 * along * (1 - along) * talk;
+            }
+            mouth[i] = (dot_t){ mx + f->mouth.dot[i].x * f->size, my + (f->mouth.dot[i].y + drop) * f->size };
+        }
         draw_solid(mouth, DOTS, PEN * 0.9f * f->size, f->mouth_colour, 1);
     }
 

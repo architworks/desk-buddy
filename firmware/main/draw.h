@@ -1,6 +1,7 @@
 // The drawing tools: they change the picture, and know nothing about faces.
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 
 #define DOTS 24   // dots in a loop: 12 along the top, 12 back along the bottom
 
@@ -38,3 +39,6 @@ void draw_circle_inside(const loop_t *loop, float cx, float cy, float pen,
 // Until draw_clip_off, only paint inside this circle (what you see through a lens)
 void draw_clip(float x, float y, float radius);
 void draw_clip_off(void);
+
+// A small picture in one colour, such as a letter. Two pixels in a byte, 0 to 15 each.
+void draw_mask(const uint8_t *shades, int width, int height, int left, int top, colour_t c);

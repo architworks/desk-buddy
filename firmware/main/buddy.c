@@ -1,17 +1,50 @@
-// The main program: read the button, move the face, draw it, repeat.
+// The main program: start everything, then keep the screen moving.
+// What the buddy does is decided in state.c.
 #include <stdbool.h>
-#include <stdio.h>
+#include <string.h>
 #include "driver/gpio.h"
+#include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "draw.h"
 #include "face.h"
 #include "screen.h"
+#include "settings.h"
+#include "show.h"
+#include "speaker.h"
+#include "state.h"
+#include "text.h"
 
-#define PIN_BOOT 0   // the BOOT button connects this pin to ground when pressed
+#define PIN_BOOT 0        // the BOOT button connects this pin to ground when pressed
+#define HOLD_SECONDS 5    // hold it this long to set up Wi-Fi again
 
-// Until BOOT is pressed for the first time, show every mood in turn.
-// 0 = stay in idle instead.
-#define DEMO_SECONDS 5
+static const char *TAG = "buddy";
+
+// ---- What to show. Other tasks change this while we draw, so take turns ----
+
+typedef struct { mood_t mood; char big[16], small[64], page[160]; } picture_t;
+static picture_t wanted;
+static SemaphoreHandle_t lock;
+
+static void copy(char *to, const char *text, size_t size)
+{
+    xSemaphoreTake(lock, portMAX_DELAY);
+    strlcpy(to, text, size);
+    xSemaphoreGive(lock);
+}
+
+void show_mood(mood_t mood) { wanted.mood = mood; }
+void show_page(const char *text) { copy(wanted.page, text, sizeof(wanted.page)); }
+
+void show_words(const char *big, const char *small)
+{
+    copy(wanted.big, big, sizeof(wanted.big));
+    copy(wanted.small, small, sizeof(wanted.small));
+}
+
+// ---- The button --------------------------------------------------------
 
 static void button_init(void)
 {
@@ -23,59 +56,65 @@ static void button_init(void)
     ESP_ERROR_CHECK(gpio_config(&cfg));
 }
 
-// True once per press, however long the button is held
-static bool button_pressed(void)
+static void button_check(float dt)
 {
-    static bool was_down = false;
-    bool down = gpio_get_level(PIN_BOOT) == 0;
-    bool pressed = down && !was_down;
-    was_down = down;
-    return pressed;
+    static float held;                      // seconds, -1 = already dealt with
+    if (gpio_get_level(PIN_BOOT) == 0) {
+        if (held >= 0) held += dt;
+        if (held > HOLD_SECONDS) { held = -1; state_post(NOTE_BUTTON_HELD, 0); }
+    } else {
+        if (held > 0.03f) state_post(NOTE_BUTTON, 0);    // shorter is just the contacts bouncing
+        held = 0;
+    }
 }
+
+// ------------------------------------------------------------------------
 
 void app_main(void)
 {
+    lock = xSemaphoreCreateMutex();
     screen_init();
     button_init();
     face_init();
+    settings_load();
+    state_start();
 
+    static const colour_t WORDS = { 230, 242, 255 }, NUMBERS = { 116, 224, 255 };
     mood_t mood = MOOD_IDLE;
-    int64_t last = esp_timer_get_time();   // microseconds since power-on
-    int64_t report = last, drawing = 0;
+    int64_t last = esp_timer_get_time(), report = last;   // microseconds since power-on
     int frames = 0;
-    bool demo = DEMO_SECONDS > 0;
 
     while (1) {
-        bool pressed = button_pressed();
-        if (pressed) demo = false;
-
-        // Every few seconds, report the speed (and in the demo, move on)
-        bool time_up = last - report > (demo ? DEMO_SECONDS : 5) * 1000000LL;
-        if (pressed || time_up) {
-            if (frames > 0)
-                printf("%-10s %.1f frames a second, drawing takes %.1f ms\n", face_mood_name(mood),
-                       frames * 1e6 / (last - report), drawing / 1000.0 / frames);
-            report = last;
-            drawing = 0;
-            frames = 0;
-        }
-        if (pressed || (demo && time_up)) {
-            mood = (mood + 1) % MOOD_COUNT;   // after the last mood, back to the first
-            face_set_mood(mood);
-        }
-
-        // How long since the last frame? The springs need to know.
         int64_t now = esp_timer_get_time();
-        float dt = (now - last) / 1e6f;
+        float real_dt = (now - last) / 1e6f;
+        float dt = real_dt > 0.04f ? 0.04f : real_dt;     // after a hiccup, don't jump
         last = now;
-        if (dt > 0.04f) dt = 0.04f;           // after a hiccup, don't jump
+        button_check(real_dt);
+
+        picture_t p;
+        xSemaphoreTake(lock, portMAX_DELAY);
+        p = wanted;
+        xSemaphoreGive(lock);
+        if (p.mood != mood) face_set_mood(mood = p.mood);
+        face_talk(speaker_loudness(), dt);
         face_update(dt);
 
         draw_begin();
-        face_draw();
-        drawing += esp_timer_get_time() - now;
+        if (p.page[0]) {
+            text_draw(p.page, SCREEN_W / 2, 6, SMALL, WORDS);
+        } else {
+            face_draw();
+            if (p.big[0]) text_draw(p.big, SCREEN_W / 2, p.small[0] ? 152 : 180, BIG, NUMBERS);
+            if (p.small[0]) text_draw(p.small, SCREEN_W / 2, 236 - text_height(p.small, SMALL), SMALL, WORDS);
+        }
         draw_end();                           // waits here while the pixels go out
+        vTaskDelay(1);                        // let quieter tasks on this core have a turn
 
         frames++;
+        if (now - report > 30 * 1000000LL) {
+            ESP_LOGI(TAG, "%s, %.1f frames a second", face_mood_name(mood), frames * 1e6 / (now - report));
+            report = now;
+            frames = 0;
+        }
     }
 }

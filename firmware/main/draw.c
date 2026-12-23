@@ -298,3 +298,25 @@ void draw_circle_inside(const loop_t *loop, float cx, float cy, float pen,
     l.cut_radius = radius;
     paint(inside_distance, &l, x - radius, y - radius, x + radius, y + radius, c, 1);
 }
+
+// ---- Letters -----------------------------------------------------------
+
+void draw_mask(const uint8_t *shades, int width, int height, int left, int top, colour_t c)
+{
+    if (width <= 0 || top >= SCREEN_H || top + height <= 0) return;
+    if (top < now.top) now.top = top < 0 ? 0 : top;
+    if (top + height - 1 > now.bottom) now.bottom = top + height > SCREEN_H ? SCREEN_H - 1 : top + height - 1;
+
+    int cr = c.r * 31 / 255, cg = c.g * 63 / 255, cb = c.b * 31 / 255;
+    for (int i = 0; i < width * height; i++) {
+        int shade = i & 1 ? shades[i / 2] & 15 : shades[i / 2] >> 4;
+        int x = left + i % width, y = top + i / width;
+        if (!shade || x < 0 || x >= SCREEN_W || y < 0 || y >= SCREEN_H) continue;
+        uint16_t *p = &picture[y][x];
+        int r = *p >> 11, g = (*p >> 5) & 63, b = *p & 31;
+        r += (cr - r) * shade / 15;
+        g += (cg - g) * shade / 15;
+        b += (cb - b) * shade / 15;
+        *p = r << 11 | g << 5 | b;
+    }
+}

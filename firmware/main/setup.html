@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buddy setup</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 28rem; padding: 1.5rem 1.25rem; background: #0b0f14; color: #e8f1f8;
+         font: 1rem/1.5 system-ui, sans-serif; }
+  h1 { font-size: 1.6rem; margin: 0 0 1.25rem; }
+  label { display: block; margin-top: 1.25rem; font-weight: 600; }
+  input { display: block; width: 100%; margin-top: .35rem; padding: .75rem; font: inherit; color: inherit;
+          background: #17202a; border: 1px solid #5c7183; border-radius: .5rem; }
+  input:focus-visible, button:focus-visible { outline: 3px solid #7fd4ff; outline-offset: 2px; }
+  p { margin: .35rem 0 0; font-size: .9rem; color: #a9bccb; }
+  button { width: 100%; margin-top: 1.75rem; padding: .85rem; font: inherit; font-weight: 700;
+           color: #06202e; background: #7fd4ff; border: 0; border-radius: .5rem; }
+</style>
+</head>
+<body>
+<h1>Hello! I'm Buddy.</h1>
+<form method="post" action="/save">
+  <label for="wifi_name">Wi-Fi name</label>
+  <input id="wifi_name" name="wifi_name" list="networks" required maxlength="32"
+         autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="wifi_note">
+  <datalist id="networks"></datalist>
+  <p id="wifi_note">I can only join 2.4 GHz networks.</p>
+
+  <label for="wifi_password">Wi-Fi password</label>
+  <input id="wifi_password" name="wifi_password" type="password" maxlength="64" autocomplete="off">
+
+  <label for="server">Server address</label>
+  <input id="server" name="server" maxlength="127" placeholder="ws://my-mac.local:8000/ws"
+         inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false">
+
+  <label for="token">Token</label>
+  <input id="token" name="token" type="password" maxlength="127" autocomplete="off" aria-describedby="token_note">
+  <p id="token_note">BUDDY_TOKEN in the server's .env file. Leave this or the server address empty to keep what I have now.</p>
+
+  <button>Save</button>
+</form>
+<script>
+  // Suggest the networks Buddy can see. Typing the name works too.
+  fetch("/networks").then(answer => answer.text()).then(text => {
+    for (const name of new Set(text.split("\n"))) {
+      if (!name) continue;
+      const option = document.createElement("option");
+      option.value = name;
+      document.getElementById("networks").append(option);
+    }
+  }).catch(() => {});
+</script>
+</body>
+</html>

@@ -12,5 +12,6 @@ typedef enum {
 void face_init(void);
 void face_set_mood(mood_t mood);
 const char *face_mood_name(mood_t mood);
+void face_talk(float loudness, float dt);   // open the mouth while speaking: 0 to 1
 void face_update(float dt);   // move everything on by dt seconds
 void face_draw(void);

@@ -1,0 +1,9 @@
+menu "Buddy"
+    config BUDDY_TEST_MIC
+        bool "Test: hear a recording instead of the microphone"
+        default n
+        help
+            Plays the recording in the "assets" part of the flash into the wake
+            word and the server, over and over. The real microphone is ignored.
+            Put a recording there with tools/test_recording.py.
+endmenu

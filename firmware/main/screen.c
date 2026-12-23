@@ -16,7 +16,9 @@
 
 #define LCD_NOP 0x00   // the ST7789's "do nothing" command
 
-DMA_ATTR uint16_t picture[SCREEN_H][SCREEN_W];   // 240 x 240 x 2 = 115,200 bytes
+// 240 x 240 x 2 = 115,200 bytes. That is a third of the chip's own memory, which
+// Wi-Fi and the wake word need more, so the picture lives in PSRAM.
+EXT_RAM_BSS_ATTR __attribute__((aligned(64))) uint16_t picture[SCREEN_H][SCREEN_W];
 
 static esp_lcd_panel_io_handle_t io;
 static esp_lcd_panel_handle_t panel;
@@ -49,6 +51,7 @@ void screen_init(void)
         .trans_queue_depth = 10,
         .lcd_cmd_bits = 8,
         .lcd_param_bits = 8,
+        .flags.psram_dma_direct = 1,   // send straight from PSRAM, without a copy
     };
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI2_HOST, &io_cfg, &io));
 
@@ -70,6 +73,9 @@ void screen_init(void)
 
 void screen_show(int top, int bottom)
 {
+    // The PSRAM's cache works in blocks of 64 bytes, and two rows are 15 blocks
+    top &= ~1;
+    bottom |= 1;
     ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, top, SCREEN_W, bottom + 1, picture[top]));
 
     // draw_bitmap returns while pixels are still being sent. The driver sends a
