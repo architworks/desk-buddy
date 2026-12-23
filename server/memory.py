@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from storage import Storage
 
-FORGET_AFTER_SECONDS = 2 * 60 * 60
+FORGET_AFTER_SECONDS = 30 * 60
 MOST_TURNS = 20  # only reached if summarising keeps failing
 
 log = logging.getLogger("uvicorn.error")

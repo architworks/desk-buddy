@@ -219,10 +219,10 @@ The model remembers nothing between calls. Whatever it should know has to be sen
 | Part | What is kept | How long |
 | --- | --- | --- |
 | Current request | The full exchange, including tool calls, exactly as received | Until it is answered or the approval expires |
-| Running conversation | The last six turns as plain text, plus a short summary of everything before them | Until two quiet hours pass |
+| Running conversation | The last six turns as plain text, plus a short summary of everything before them | Until thirty quiet minutes pass |
 | Facts | Short lines you asked it to remember, such as "I'm vegetarian" | Until you delete them |
 
-The summary is made by LangChain's built-in `SummarizationMiddleware`. When ten turns have built up, it folds the oldest four into a summary of at most 100 words. This happens after an answer, so you never wait for it, and it keeps the cost of each question steady however long you talk. The six turns and two hours are starting guesses. The buddy saves a fact only when you ask it to.
+The summary is made by LangChain's built-in `SummarizationMiddleware`. When ten turns have built up, it folds the oldest four into a summary of at most 100 words. This happens after an answer, so you never wait for it, and it keeps the cost of each question steady however long you talk. The six turns and thirty minutes are starting guesses. The buddy saves a fact only when you ask it to.
 
 ## Cost
 

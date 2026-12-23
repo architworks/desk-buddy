@@ -117,7 +117,7 @@ server/
 3. `brain.py` sends the recording, the running conversation, current time and tools to Gemini. It allows at most five calls.
 4. The mood goes to the board as soon as it appears. Each finished sentence goes to `voice.py`.
 5. Sentences are voiced one after another and sent in order.
-6. `memory.py` saves the text of the turn, and drops the recording. LangChain folds older turns into a summary. Two quiet hours clear it all.
+6. `memory.py` saves the text of the turn, and drops the recording. LangChain folds older turns into a summary. Thirty quiet minutes clear it all.
 7. `spend.py` logs the real token counts and cost.
 
 **Cancelling must really cancel.** When you interrupt, the server stops the Gemini and voice calls still running. You may still pay for what they had already produced.

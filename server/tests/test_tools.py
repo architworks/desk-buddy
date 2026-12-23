@@ -113,6 +113,34 @@ def test_timers():
     assert sent[-1][0] == "stopwatch.start"
 
 
+@pytest.mark.parametrize("kind, which, cancelled, said", [
+    ("alarm", "", [3], "Done."),
+    ("timer", "Pasta", [1], "Done."),
+    ("timer", "2", [2], "Done."),
+    ("timer", "all", [1, 2], "Done."),
+    ("timer", "", [], "Ask which"),
+    ("timer", "eggs", [], "Ask which"),
+])
+def test_cancelling(kind, which, cancelled, said):
+    gone = []
+
+    async def send(name, args):
+        if name == "timers.cancel":
+            gone.append(args["id"])
+            return "Done."
+        return "Done. " + json.dumps([
+            {"id": 1, "kind": "timer", "label": "pasta"}, {"id": 2, "kind": "timer", "label": ""},
+            {"id": 3, "kind": "alarm", "label": ""}])
+    cancel = timer_tools(send, UTC)[3]
+    assert said in asyncio.run(cancel(kind, which)) and gone == cancelled
+
+
+def test_cancelling_nothing():
+    async def send(name, args):
+        return "Done. []"
+    assert "no timer" in asyncio.run(timer_tools(send, UTC)[3]("timer"))
+
+
 def test_clock_rule():
     assert clock_rule("Asia/Kolkata") == "IST-5:30"
     assert clock_rule("Europe/London") == "GMT0BST,M3.5.0/1,M10.5.0"
