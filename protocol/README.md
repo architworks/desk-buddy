@@ -86,7 +86,8 @@ The server stays at most ten seconds of sound ahead of what has been played.
 |---|---|
 | `status` `{turn, state}` | `thinking` or `using_tool` |
 | `reply.start` `{turn, mood}` | Show this face. Comes again if the mood changes during the answer. The names match `firmware/main/moods.c` |
-| `reply.text` `{turn, text}` | One sentence. Its sound follows, and may be joined to the next sentence's |
+| `reply.words` `{turn, text}` | The next few words, as they come, often a piece of a sentence. Joined exactly as they are, they are the whole answer |
+| `reply.text` `{turn, text}` | The same words again, one whole sentence at a time, for boards that don't know `reply.words`. Can come late |
 | `weather` `{turn, day, city, sky, daylight, temp, high, low, rain}` | Buddy looked this up for his answer, so the screen can show it. See below |
 | `reply.end` `{turn, listen}` | Done. If `listen` is true, listen for a follow-up. Otherwise wait for "Hey Buddy", such as after "go to sleep" |
 | `command` `{id, name, args}` | Do something: see below |

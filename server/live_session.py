@@ -165,6 +165,7 @@ class LiveSpeaker(Speaker):
                 shown = face
             match piece:
                 case Words():
+                    await self.send_words(piece.text)
                     *sentences, words = re.split(r"(?<=[.!?])\s+", words + piece.text)
                     for sentence in sentences:
                         await self.send_text(sentence.strip())
@@ -177,6 +178,7 @@ class LiveSpeaker(Speaker):
                         await self.send_frame(left[:p.SPEAKER_FRAME_BYTES])
                         left = left[p.SPEAKER_FRAME_BYTES:]
                 case str():
+                    await self.send_words(f" {piece} ")
                     await self.send_text(piece)
                     await self.say(piece, face)  # with the other voice model
         if words.strip():

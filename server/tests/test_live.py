@@ -261,7 +261,8 @@ def test_a_whole_turn(server, board):
     ask(board)
     messages, sound = until(board, "reply.end")
     assert [m["type"] for m in messages if m["type"] != "sound"] == [
-        "status", "reply.start", "reply.text", "reply.text", "reply.end"]
+        "status", "reply.start", "reply.words", "reply.words", "reply.text", "reply.text", "reply.end"]
+    assert [m["text"] for m in messages if m["type"] == "reply.words"] == ["It is su", "nny. Enjoy it!"]
     assert [m["text"] for m in messages if m["type"] == "reply.text"] == ["It is sunny.", "Enjoy it!"]
     assert messages[1]["mood"] == "excited" and messages[-1]["listen"] is True
     assert sound == TONE * 2

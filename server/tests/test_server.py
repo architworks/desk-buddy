@@ -127,7 +127,8 @@ def test_a_whole_turn(server, board):
     ask(board)
     messages, sound = until(board, "reply.end")
     order = [m["type"] for m in messages if m["type"] != "sound"]
-    assert order == ["status", "reply.start", "reply.text", "reply.text", "reply.end"]
+    assert order == ["status", "reply.start", "reply.words", "reply.text", "reply.words", "reply.text", "reply.end"]
+    assert "".join(m["text"] for m in messages if m["type"] == "reply.words") == "It is sunny. Enjoy it! "
     assert messages[1]["mood"] == "happy" and messages[-1]["listen"] is True
     assert all(m["turn"] == 1 for m in messages)
     assert sound == b"\x05\x00" * 2001

@@ -251,8 +251,8 @@ class Session:
             self.spend.today() - before, self.spend.today(),
         )
         # Collected to find out how well the words on the screen can follow the voice
-        log.info("Turn %d: %d words in %.1f s of sound, sentences sent at %s", turn, speaker.words, speaker.sound_sent,
-                 ", ".join(f"{at:.1f}" for at in speaker.text_sent_at) or "never")
+        log.info("Turn %d: %d words in %.1f s of sound, sent as %s", turn, speaker.words, speaker.sound_sent,
+                 ", ".join(f"{words} at {at:.1f} s" for words, at in speaker.words_sent) or "nothing")
         # Collected to find out if loudness can tell someone at the desk from talk across the room
         log.info("Turn %d: %s, %.0f dB loud", turn, "a follow-up" if followup else "a question", loudness(recording))
 
@@ -328,7 +328,7 @@ class Speaker:
         self.sound_sent = 0.0  # seconds
         self.voice_works = True
         self.words = 0
-        self.text_sent_at: list[float] = []  # seconds of sound that had been sent by then
+        self.words_sent: list[tuple[int, float]] = []  # how many, and the seconds of sound sent by then
 
     def say_soon(self, text: str, mood: str) -> None:
         self.sentences.put_nowait((text, mood))
@@ -344,6 +344,7 @@ class Speaker:
             if mood != face:
                 await self.session.send("reply.start", turn=self.turn, mood=mood)
                 face = mood
+            await self.send_words(text + " ")
             await self.send_text(text)
             if text in WAITING_WORDS:  # has to be said at once
                 await self.say(text, mood)
@@ -354,6 +355,7 @@ class Speaker:
             try:
                 async with asyncio.timeout(GATHER):
                     while (next_one := await self.sentences.get()) is not None and next_one[1] == mood:
+                        await self.send_words(next_one[0] + " ")
                         await self.send_text(next_one[0])
                         text += " " + next_one[0]
             except TimeoutError:
@@ -385,9 +387,15 @@ class Speaker:
             await self.session.fail(self.turn, "voice_down")
 
     async def send_text(self, text: str) -> None:
-        self.words += len(text.split())
-        self.text_sent_at.append(self.sound_sent)
+        """A whole sentence."""
         await self.session.send("reply.text", turn=self.turn, text=text)
+
+    async def send_words(self, text: str) -> None:
+        """The next words, often a piece of a sentence, so that the screen can keep up with the voice."""
+        count = len(text.split())
+        self.words += count
+        self.words_sent.append((count, self.sound_sent))
+        await self.session.send("reply.words", turn=self.turn, text=text)
 
     async def send_frame(self, samples: bytes) -> None:
         now = time.monotonic()
