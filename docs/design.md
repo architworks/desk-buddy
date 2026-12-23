@@ -59,7 +59,7 @@ Gemini never touches your calendar or your files. It can only ask your server to
 4. **The agent sends Gemini three things:** the recording, the last few turns as text, and a list of the tools it may use.
 5. **Gemini asks for a tool.** It returns `get_weather(day="tomorrow")`, not an answer.
 6. **Your server runs `get_weather`**, which looks up the forecast, and sends the result back to Gemini.
-7. **Gemini now answers:** mood `happy`, text "Yes, take an umbrella after lunch!", and `heard`, its transcript of what you said.
+7. **Gemini now answers:** mood `happy`, text "Yes, take an umbrella after lunch!", written as `[happy] Yes, take...`. A second Gemini call, running at the same time, writes down what you said.
 8. **The voice step turns the text into audio.** The mood goes to the face and the audio goes to the speaker.
 9. **The buddy listens again for a few seconds**, so you can ask "what about Sunday?" without the wake word.
 
@@ -67,8 +67,8 @@ A plain chat skips steps 5 and 6.
 
 ### Three details that matter
 
-- **Order of the reply.** Gemini writes the mood first, then the text, then `heard`. The face can change first and the voice can start on the first sentence, without waiting for the transcript.
-- **`heard` pays for itself.** Later turns send that short text and not the old recording. You can also read it when the buddy misunderstands you.
+- **Shape of the reply.** Gemini writes plain text that starts with the mood in square brackets. The face can change first and the voice can start on the first sentence. It isn't a JSON form, because in tests Gemini often filled in the form instead of calling a tool.
+- **The transcript pays for itself.** It comes from the call that judges whether to answer. Later turns send that short text and not the old recording. You can also read it when the buddy misunderstands you.
 - **Why a WebSocket.** The board can send your voice while you are still talking, and the server can send back the mood, words and sound as each is ready. When a timer rings, the board opens the connection itself to fetch the spoken label.
 
 ## Listening without a button
@@ -86,7 +86,7 @@ The timings are starting guesses to tune at your desk.
 
 **The wake word is free and runs on your board.** Espressif, which makes the chip, publishes a ready-made ["Hey Buddy" model](https://github.com/espressif/esp-sr/blob/master/wakeword_list.md). XiaoZhi uses the same library for its own wake word. [Espressif's figures](https://github.com/espressif/esp-sr/blob/master/docs/en/wake_word_engine/README.rst) for a similar model on this chip are about 10% of one processor core and 434 KB of the extra memory (PSRAM). Your board has 8 MB of it, switched off in the firmware today.
 
-**Someone else may speak during follow-up, and that is acceptable.** The buddy lives at home and holds no personal data in the early stages, so it needs no speaker recognition or extra checks.
+**Gemini judges whether each follow-up was meant for the buddy.** You may talk to someone else while the mic is still open. If it wasn't meant for the buddy, or Gemini can't tell, the buddy says nothing, doesn't remember it, and stops listening until the next "Hey Buddy". That one overheard sentence still reaches Gemini. The judgement can be wrong. Pressing BOOT also ends the conversation. There is no speaker recognition.
 
 **Interrupting works by saying "Hey Buddy" while it talks.** It may miss you at high volume, because the mic also hears the speaker. Talking over it freely needs echo cancellation, which XiaoZhi doesn't offer for this board's wiring, so that is a later experiment.
 
