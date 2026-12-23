@@ -1,6 +1,5 @@
 #include "props.h"
 #include <math.h>
-#include "screen.h"
 
 #define PI 3.14159265f
 

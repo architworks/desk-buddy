@@ -36,6 +36,20 @@ void draw_end(void)
     before = now;
 }
 
+// ---- From view units to screen pixels ---------------------------------
+
+static struct { float left, top, scale; } view = { 0, 0, 1 };
+
+void draw_view(float left, float top, float scale)
+{
+    view.left = left;
+    view.top = top;
+    view.scale = scale;
+}
+
+static inline float px(float x) { return view.left + x * view.scale; }
+static inline float py(float y) { return view.top + y * view.scale; }
+
 // ---- Painting ----------------------------------------------------------
 
 static struct { bool on; float x, y, radius; } clip;
@@ -43,15 +57,16 @@ static struct { bool on; float x, y, radius; } clip;
 void draw_clip(float x, float y, float radius)
 {
     clip.on = true;
-    clip.x = x;
-    clip.y = y;
-    clip.radius = radius;
+    clip.x = px(x);
+    clip.y = py(y);
+    clip.radius = radius * view.scale;
 }
 
 void draw_clip_off(void) { clip.on = false; }
 
 // Paint any shape, looking only at pixels inside the box around it.
 // strength: 1 = solid, 0 = invisible
+// From here on, everything is in screen pixels.
 static void paint(distance_fn distance, const void *shape,
                   float left, float top, float right, float bottom,
                   colour_t c, float strength)
@@ -118,18 +133,20 @@ typedef struct { float ax, ay, dx, dy, inv, radius, grow; } line_t;
 static float line_distance(const void *shape, float x, float y)
 {
     const line_t *l = shape;
-    float px = x - l->ax, py = y - l->ay;
+    float fx = x - l->ax, fy = y - l->ay;
 
     // How far along the line is the nearest point? 0 = start, 1 = end
-    float along = limit((px * l->dx + py * l->dy) * l->inv, 0, 1);
+    float along = limit((fx * l->dx + fy * l->dy) * l->inv, 0, 1);
 
-    float ex = px - l->dx * along, ey = py - l->dy * along;
+    float ex = fx - l->dx * along, ey = fy - l->dy * along;
     return sqrtf(ex * ex + ey * ey) - (l->radius + l->grow * along);
 }
 
 void draw_taper(float ax, float ay, float a_radius,
                 float bx, float by, float b_radius, colour_t c, float strength)
 {
+    ax = px(ax);  ay = py(ay);  a_radius *= view.scale;
+    bx = px(bx);  by = py(by);  b_radius *= view.scale;
     float r = larger(a_radius, b_radius);
     if (r < 0.3f) return;
     float dx = bx - ax, dy = by - ay, length2 = dx * dx + dy * dy;
@@ -161,6 +178,7 @@ static float ring_distance(const void *shape, float x, float y)
 
 void draw_ring(float x, float y, float radius, float pen, colour_t c, float strength)
 {
+    x = px(x);  y = py(y);  radius *= view.scale;  pen *= view.scale;
     ring_t r = { x, y, radius, pen };
     float out = radius + pen;
     paint(ring_distance, &r, x - out, y - out, x + out, y + out, c, strength);
@@ -188,6 +206,7 @@ typedef struct {
 static void place(placed_t *l, const dot_t *points, int count, bool closed,
                   float cx, float cy, float pen)
 {
+    pen *= view.scale;
     l->left = l->top = 1e9f;
     l->right = l->bottom = -1e9f;
     l->pen = pen;
@@ -195,13 +214,13 @@ static void place(placed_t *l, const dot_t *points, int count, bool closed,
     l->count = 0;
 
     for (int i = 0; i < count; i++) {
-        float x = cx + points[i].x, y = cy + points[i].y;
+        float x = px(cx + points[i].x), y = py(cy + points[i].y);
         l->left = smaller(l->left, x - pen);   l->right  = larger(l->right, x + pen);
         l->top  = smaller(l->top, y - pen);    l->bottom = larger(l->bottom, y + pen);
 
         if (i == count - 1 && !closed) break;
         const dot_t *next = &points[(i + 1) % count];
-        float dx = cx + next->x - x, dy = cy + next->y - y;
+        float dx = px(cx + next->x) - x, dy = py(cy + next->y) - y;
         float length2 = dx * dx + dy * dy;
         if (length2 < 1e-6f && l->count > 0) continue;    // two dots in the same place
 
@@ -231,9 +250,9 @@ static float outline_distance(placed_t *l, float x, float y)
     if (y != l->row) start_row(l, y);
     float nearest2 = 1e9f;
     for (int i = 0; i < l->count; i++) {
-        float px = x - l->x[i];
-        float along = limit((px * l->dx[i] + l->py_dy[i]) * l->inv[i], 0, 1);
-        float ex = px - l->dx[i] * along, ey = l->py[i] - l->dy[i] * along;
+        float fx = x - l->x[i];
+        float along = limit((fx * l->dx[i] + l->py_dy[i]) * l->inv[i], 0, 1);
+        float ex = fx - l->dx[i] * along, ey = l->py[i] - l->dy[i] * along;
         nearest2 = smaller(nearest2, ex * ex + ey * ey);
     }
     return sqrtf(nearest2);
@@ -264,7 +283,7 @@ static float inside_distance(const void *shape, float x, float y)
     float ex = x - l->cut_x, ey = y - l->cut_y;
     float circle = sqrtf(ex * ex + ey * ey) - l->cut_radius;
     if (circle > 1) return circle;                         // outside the circle anyway
-    return larger(circle, solid_distance(shape, x, y) + 2.5f);
+    return larger(circle, solid_distance(shape, x, y) + 2.5f * view.scale);
 }
 
 void draw_path(const dot_t *points, int count, bool closed, float pen, colour_t c, float strength)
@@ -289,14 +308,15 @@ void draw_circle_inside(const loop_t *loop, float cx, float cy, float pen,
     place(&l, loop->dot, DOTS, true, cx, cy, pen);
 
     // Usually the eye is wide open and nothing needs cutting off
-    if (solid_distance(&l, x, y) + 2.5f < -radius) {
+    float sx = px(x), sy = py(y), sr = radius * view.scale;
+    if (solid_distance(&l, sx, sy) + 2.5f * view.scale < -sr) {
         draw_circle(x, y, radius, c, 1);
         return;
     }
-    l.cut_x = x;
-    l.cut_y = y;
-    l.cut_radius = radius;
-    paint(inside_distance, &l, x - radius, y - radius, x + radius, y + radius, c, 1);
+    l.cut_x = sx;
+    l.cut_y = sy;
+    l.cut_radius = sr;
+    paint(inside_distance, &l, sx - sr, sy - sr, sx + sr, sy + sr, c, 1);
 }
 
 // ---- Letters -----------------------------------------------------------

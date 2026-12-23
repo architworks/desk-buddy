@@ -13,6 +13,11 @@ typedef struct { float r, g, b; } colour_t;   // each 0 to 255
 void draw_begin(void);   // wipe the previous frame
 void draw_end(void);     // send the new one
 
+// The shapes below don't count in screen pixels. They count in units of a view,
+// so the same face can be drawn at any size and in any place: the view starts at
+// left, top on the screen, and each unit is `scale` pixels. At first: 0, 0, 1.
+void draw_view(float left, float top, float scale);
+
 // In all of these, strength is how solid the colour is: 1 = solid, 0 = invisible
 
 // A thick line with round ends, and a circle
@@ -40,5 +45,6 @@ void draw_circle_inside(const loop_t *loop, float cx, float cy, float pen,
 void draw_clip(float x, float y, float radius);
 void draw_clip_off(void);
 
+// Not affected by the view: left and top are screen pixels.
 // A small picture in one colour, such as a letter. Two pixels in a byte, 0 to 15 each.
 void draw_mask(const uint8_t *shades, int width, int height, int left, int top, colour_t c);

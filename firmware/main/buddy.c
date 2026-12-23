@@ -16,6 +16,7 @@
 #include "speaker.h"
 #include "state.h"
 #include "text.h"
+#include "touch.h"
 
 #define PIN_BOOT 0        // the BOOT button connects this pin to ground when pressed
 #define HOLD_SECONDS 5    // hold it this long to set up Wi-Fi again
@@ -74,10 +75,15 @@ void app_main(void)
 {
     lock = xSemaphoreCreateMutex();
     screen_init();
+    touch_init();
     button_init();
     face_init();
     settings_load();
     state_start();
+
+    // For now, the small screen's picture made bigger: a square in the middle.
+    // This changes once the layout for this screen is agreed.
+    draw_view((SCREEN_W - SCREEN_H) / 2, 0, (float)SCREEN_H / FACE_SIZE);
 
     static const colour_t WORDS = { 230, 242, 255 }, NUMBERS = { 116, 224, 255 };
     mood_t mood = MOOD_IDLE;
@@ -90,6 +96,9 @@ void app_main(void)
         float dt = real_dt > 0.04f ? 0.04f : real_dt;     // after a hiccup, don't jump
         last = now;
         button_check(real_dt);
+        touch_t touch = touch_check(real_dt);
+        if (touch.gesture != NO_TOUCH)        // nothing uses these yet
+            ESP_LOGI(TAG, "Gesture %d at %d, %d", touch.gesture, touch.x, touch.y);
 
         picture_t p;
         xSemaphoreTake(lock, portMAX_DELAY);
@@ -104,8 +113,8 @@ void app_main(void)
             text_draw(p.page, SCREEN_W / 2, 6, SMALL, WORDS);
         } else {
             face_draw();
-            if (p.big[0]) text_draw(p.big, SCREEN_W / 2, p.small[0] ? 152 : 180, BIG, NUMBERS);
-            if (p.small[0]) text_draw(p.small, SCREEN_W / 2, 236 - text_height(p.small, SMALL), SMALL, WORDS);
+            if (p.big[0]) text_draw(p.big, SCREEN_W / 2, SCREEN_H - (p.small[0] ? 88 : 60), BIG, NUMBERS);
+            if (p.small[0]) text_draw(p.small, SCREEN_W / 2, SCREEN_H - 4 - text_height(p.small, SMALL), SMALL, WORDS);
         }
         draw_end();                           // waits here while the pixels go out
         vTaskDelay(1);                        // let quieter tasks on this core have a turn

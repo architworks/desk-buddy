@@ -1,29 +1,65 @@
 #include "screen.h"
+#include <stdbool.h>
+#include <string.h>
 #include "esp_attr.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
-#include "esp_lcd_panel_st7789.h"
+#include "esp_lcd_st7796.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 
-// Same wiring as lcd_test
 #define PIN_SCLK 21
 #define PIN_MOSI 47
 #define PIN_CS   41
 #define PIN_DC   40
-#define PIN_RST  45
+#define PIN_RST  39
 #define PIN_BLK  42
 
-#define LCD_NOP 0x00   // the ST7789's "do nothing" command
+#define SPI_MHZ 40
 
-// 240 x 240 x 2 = 115,200 bytes. That is a third of the chip's own memory, which
-// Wi-Fi and the wake word need more, so the picture lives in PSRAM.
-EXT_RAM_BSS_ATTR __attribute__((aligned(64))) uint16_t picture[SCREEN_H][SCREEN_W];
+// The whole picture is 307,200 bytes, and sending all of it takes 61 ms. So we
+// split it into small tiles, and send only the tiles that changed.
+#define TILE_W 32      // 32 pixels are 64 bytes: one block of the PSRAM's cache
+#define TILE_H 16
+#define ACROSS (SCREEN_W / TILE_W)
+#define DOWN   (SCREEN_H / TILE_H)
+
+#define LCD_NOP 0x00   // the "do nothing" command
+
+// All three are too big for the chip's own memory, so they live in PSRAM
+#define IN_PSRAM EXT_RAM_BSS_ATTR __attribute__((aligned(64)))
+IN_PSRAM uint16_t picture[SCREEN_H][SCREEN_W];
+IN_PSRAM static uint16_t shown[SCREEN_H][SCREEN_W];    // what is on the glass now
+IN_PSRAM static uint16_t outbox[SCREEN_H * SCREEN_W];  // the changed tiles, on their way out
+
+// A run: changed tiles next to each other, sent as one rectangle
+typedef struct { uint16_t x, y, w; const uint16_t *pixels; } run_t;
+static run_t runs[DOWN * (ACROSS + 1) / 2];
+static int run_count;
 
 static esp_lcd_panel_io_handle_t io;
 static esp_lcd_panel_handle_t panel;
+static SemaphoreHandle_t full, empty;                  // is there something in the outbox?
 
-// The same five steps as lcd_test
+static void send_task(void *unused)
+{
+    while (1) {
+        xSemaphoreTake(full, portMAX_DELAY);
+        for (int i = 0; i < run_count; i++) {
+            const run_t *r = &runs[i];
+            ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, r->x, r->y, r->x + r->w, r->y + TILE_H, r->pixels));
+        }
+        // draw_bitmap returns while pixels are still being sent. The driver sends a
+        // command only once they have all gone, so an empty command makes us wait.
+        ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(io, LCD_NOP, NULL, 0));
+        gpio_set_level(PIN_BLK, 1);                    // light on once there is something to see
+        xSemaphoreGive(empty);
+    }
+}
+
 void screen_init(void)
 {
     // 1. Backlight off for now
@@ -31,14 +67,14 @@ void screen_init(void)
     ESP_ERROR_CHECK(gpio_config(&bl));
     gpio_set_level(PIN_BLK, 0);
 
-    // 2. The SPI bus. The driver cuts the picture into 40-row pieces for us.
+    // 2. The SPI bus
     spi_bus_config_t bus = {
         .sclk_io_num = PIN_SCLK,
         .mosi_io_num = PIN_MOSI,
         .miso_io_num = -1,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
-        .max_transfer_sz = SCREEN_W * 40 * 2,
+        .max_transfer_sz = SCREEN_W * TILE_H * 2,
     };
     ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO));
 
@@ -47,7 +83,7 @@ void screen_init(void)
         .cs_gpio_num = PIN_CS,
         .dc_gpio_num = PIN_DC,
         .spi_mode = 0,
-        .pclk_hz = 40 * 1000 * 1000,
+        .pclk_hz = SPI_MHZ * 1000 * 1000,
         .trans_queue_depth = 10,
         .lcd_cmd_bits = 8,
         .lcd_param_bits = 8,
@@ -55,33 +91,76 @@ void screen_init(void)
     };
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI2_HOST, &io_cfg, &io));
 
-    // 4. The ST7789 driver
+    // 4. The ST7796 driver
     esp_lcd_panel_dev_config_t panel_cfg = {
         .reset_gpio_num = PIN_RST,
-        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
-        .data_endian = LCD_RGB_DATA_ENDIAN_LITTLE,
+        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR,
         .bits_per_pixel = 16,
     };
-    ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(io, &panel_cfg, &panel));
+    ESP_ERROR_CHECK(esp_lcd_new_panel_st7796(io, &panel_cfg, &panel));
 
     // 5. Wake it up
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
+    ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel, true));    // it was made to stand up: turn the picture
     ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel, true));
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
+
+    // 6. The task that does the sending. It mostly waits, so it goes before the
+    // drawing (a higher priority) and leaves it nearly all of the time.
+    full = xSemaphoreCreateBinary();
+    empty = xSemaphoreCreateBinary();
+    xSemaphoreGive(empty);
+    xTaskCreatePinnedToCore(send_task, "screen", 3072, NULL, uxTaskPriorityGet(NULL) + 1, NULL,
+                            xPortGetCoreID());
+}
+
+static bool tile_changed(int x, int y)
+{
+    for (int row = y; row < y + TILE_H; row++)
+        if (memcmp(&picture[row][x], &shown[row][x], TILE_W * 2)) return true;
+    return false;
+}
+
+// Copy a run into the outbox. This screen wants the high byte of each pixel
+// first and our chip stores the low byte first, so swap them (two pixels at once).
+static uint16_t *pack(const run_t *r, uint16_t *out)
+{
+    for (int row = r->y; row < r->y + TILE_H; row++) {
+        memcpy(&shown[row][r->x], &picture[row][r->x], r->w * 2);
+        const uint32_t *from = (const uint32_t *)&picture[row][r->x];
+        uint32_t *to = (uint32_t *)out;
+        for (int i = 0; i < r->w / 2; i++) {
+            uint32_t two = from[i];
+            to[i] = (two & 0x00FF00FF) << 8 | (two >> 8 & 0x00FF00FF);
+        }
+        out += r->w;
+    }
+    return out;
 }
 
 void screen_show(int top, int bottom)
 {
-    // The PSRAM's cache works in blocks of 64 bytes, and two rows are 15 blocks
-    top &= ~1;
-    bottom |= 1;
-    ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, top, SCREEN_W, bottom + 1, picture[top]));
+    static bool started;                               // the glass is full of noise at power-on,
+    if (!started) { top = 0; bottom = SCREEN_H - 1; }  // so the first time, send everything
 
-    // draw_bitmap returns while pixels are still being sent. The driver sends a
-    // command only once they have all gone, so an empty command makes us wait.
-    // Without it, we could start changing the picture while it is still leaving.
-    ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(io, LCD_NOP, NULL, 0));
-
-    gpio_set_level(PIN_BLK, 1);   // light on once there is something to see
+    xSemaphoreTake(empty, portMAX_DELAY);              // the last picture must have left
+    uint16_t *out = outbox;
+    run_count = 0;
+    for (int y = top / TILE_H * TILE_H; y <= bottom; y += TILE_H) {
+        run_t run = { .y = y };
+        for (int x = 0; x <= SCREEN_W; x += TILE_W) {
+            if (x < SCREEN_W && (!started || tile_changed(x, y))) {
+                if (!run.w) run.x = x;
+                run.w += TILE_W;
+            } else if (run.w) {
+                run.pixels = out;
+                out = pack(&run, out);
+                runs[run_count++] = run;
+                run.w = 0;
+            }
+        }
+    }
+    started = true;
+    xSemaphoreGive(run_count ? full : empty);
 }

@@ -2,7 +2,6 @@
 #include <math.h>
 #include "esp_random.h"
 #include "moods.h"
-#include "screen.h"
 
 #define PI 3.14159265f
 
@@ -200,7 +199,7 @@ static void draw_eye(const loop_t *shape, float pupil, float cx, float cy, float
 void face_draw(void)
 {
     const face_t *f = &current;
-    float x = SCREEN_W / 2 + f->face_x + f->glance_x * 7;
+    float x = FACE_SIZE / 2 + f->face_x + f->glance_x * 7;
     float y = 106 + f->glance_y * 3 + sinf(2 * PI * breath) * f->bob;
     float eyes_y = y + f->eyes_y;
 

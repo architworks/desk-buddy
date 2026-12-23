@@ -1,0 +1,10 @@
+# How the 16 MB of flash is divided. Changing this means flashing over USB again.
+# Two app slots, so that an update can be written beside the running version.
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x5000
+otadata,  data, ota,     0xe000,   0x2000
+phy_init, data, phy,     0x10000,  0x1000
+ota_0,    app,  ota_0,   0x20000,  0x3f0000
+ota_1,    app,  ota_1,   0x410000, 0x3f0000
+model,    data, spiffs,  0x800000, 0x200000
+assets,   data, spiffs,  0xa00000, 0x200000

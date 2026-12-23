@@ -1,7 +1,7 @@
 # Firmware
 
 The program on the buddy: an ESP32-S3 with a microphone, a speaker and a
-240 x 240 screen.
+480 x 320 touch screen.
 
 - It listens for "Hey Buddy", sends your question to the server, and plays the
   answer. The face shows what it is doing.
@@ -26,7 +26,8 @@ The messages to and from the server are described in `../protocol/README.md`.
 | `setup_page.c`, `setup.html` | The page for entering your Wi-Fi with a phone |
 | `text.c`, `font.c` | Words on the screen. `tools/make_font.py` makes `font.c` |
 | `face.c`, `moods.c`, `shapes.c`, `props.c` | The face, its moods and its extras |
-| `draw.c`, `screen.c` | Lines and shapes, and sending the picture to the screen |
+| `draw.c`, `screen.c` | Lines and shapes at any size, and sending what changed to the screen |
+| `touch.c` | Taps, holds and swipes |
 
 ## Build and flash
 

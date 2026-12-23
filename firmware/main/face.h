@@ -14,4 +14,8 @@ void face_set_mood(mood_t mood);
 const char *face_mood_name(mood_t mood);
 void face_talk(float loudness, float dt);   // open the mouth while speaking: 0 to 1
 void face_update(float dt);   // move everything on by dt seconds
+
+// Draws in a square of 240 x 240 units. draw_view() decides how big that is on
+// the screen, and where. Some extras slide in from outside the square.
+#define FACE_SIZE 240
 void face_draw(void);
