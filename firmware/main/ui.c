@@ -52,6 +52,7 @@ static SemaphoreHandle_t lock;
 #define SAID 1600                // letters in the longest answer we can show
 EXT_RAM_BSS_ATTR static char said[SAID];       // the sentences, with \n in between
 static int said_version;
+static volatile bool sent_to_sleep;
 
 #define CHANGE(what) do { xSemaphoreTake(lock, portMAX_DELAY); what; xSemaphoreGive(lock); } while (0)
 
@@ -65,6 +66,8 @@ void show_weather_card(const weather_card_t *c)  { CHANGE(wanted.card = WEATHER_
 void show_timer_card(int seconds)           { CHANGE(wanted.card = TIMER_CARD; wanted.timer_card = seconds); }
 void show_open(page_id_t page)              { CHANGE(wanted.open = page); }
 void show_no_card(void)                     { CHANGE(wanted.card = NO_CARD); }
+
+void show_nap(void) { sent_to_sleep = true; }
 
 void show_said(const char *sentence)
 {
@@ -703,6 +706,11 @@ void ui_frame(float dt)
     bool sunrise = clock_set && !wet && abs(minute - p.weather.sunrise) <= AROUND;
     bool sunset = clock_set && !wet && abs(minute - p.weather.sunset) <= AROUND;
 
+    if (sent_to_sleep && p.scene == SCENE_HOME) {
+        sent_to_sleep = false;
+        if (night) awake = 0;
+        else if (home && !sunrise && !sunset) acts_start(NAP);
+    }
     act_t act = acts_update(dt, home && !night && !sunrise && !sunset, now_tm.tm_hour);
 
     mood_t mood = p.mood;

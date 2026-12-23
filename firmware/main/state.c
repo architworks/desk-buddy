@@ -369,6 +369,7 @@ static void handle(const item_t *item)
             ears_follow_up();
             go(FOLLOW_UP, mood);
         } else {
+            if (mood == MOOD_SLEEPY) show_nap();     // "go to sleep"
             wait_for_wake();
         }
         break;
