@@ -72,8 +72,8 @@ static void on_event(void *unused, esp_event_base_t base, int32_t id, void *data
     const esp_websocket_event_data_t *e = data;
     switch (id) {
     case WEBSOCKET_EVENT_CONNECTED: {
-        char hello[128];
-        int n = snprintf(hello, sizeof(hello), "{\"type\":\"hello\",\"protocol\":1,\"firmware\":\"%.30s\"}",
+        char hello[200];
+        int n = snprintf(hello, sizeof(hello), "{\"type\":\"hello\",\"protocol\":1,\"firmware\":\"%.30s\",\"screens\":[\"weather\",\"timers\",\"home\"]}",
                          esp_app_get_description()->version);
         esp_websocket_client_send_text(e->client, hello, n, pdMS_TO_TICKS(2000));
         break;

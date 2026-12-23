@@ -151,6 +151,37 @@ const mood_info_t mood_table[MOOD_COUNT] = {
         .blinks = true, .bob = 1.2f, .bob_speed = 0.3f,
     },
 
+    // What he looks like while he's busy on his own: see acts.c
+    [MOOD_READING] = {
+        .name = "reading",
+        .pose = { .eye = ROUND(19, 24), .mouth = BOWL(8, 4), .pupil = 11, .look_y = 10, .mouth_y = -2 },
+        .blinks = true, .bob = 1, .bob_speed = 0.3f,
+        .props = { [GLASSES] = 1 },
+    },
+    [MOOD_MUSIC] = {
+        .name = "music",
+        .pose = { .eye = HILL(19, 17), .mouth = BOWL(14, 9) },
+        .props = { [CHEEKS] = 1 },
+    },
+    [MOOD_MUNCH] = {
+        .name = "munch",
+        .pose = { .eye = ROUND(19, 24), .mouth = BOWL(9, 5), .pupil = 12, .look_x = 5, .look_y = 8 },
+        .blinks = true, .bob = 1, .bob_speed = 0.3f,
+        .props = { [CHEEKS] = 1.2f },
+    },
+    [MOOD_SIP] = {
+        .name = "sip",
+        .pose = { .eye = BOWL(19, 13), .mouth = ROUND(5, 4) },
+        .bob = 1, .bob_speed = 0.3f,
+        .props = { [CHEEKS] = 1.2f },
+    },
+    [MOOD_CHASE] = {
+        .name = "chase",
+        .pose = { .eye = ROUND(19, 24), .mouth = GRIN(15, 14), .pupil = 13, .mouth_y = 2 },
+        .mouth_colour = PINK, .blinks = true, .bob = 2, .bob_speed = 1.2f,
+        .props = { [CHEEKS] = 0.8f },
+    },
+
     // Special states: a symbol in place of the face
     [MOOD_CHARGING] = {
         .name = "charging", .no_face = true,

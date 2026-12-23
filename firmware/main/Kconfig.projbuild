@@ -6,4 +6,11 @@ menu "Buddy"
             Plays the recording in the "assets" part of the flash into the wake
             word and the server, over and over. The real microphone is ignored.
             Put a recording there with tools/test_recording.py.
+    config BUDDY_TOUR
+        bool "Test: show every screen in turn"
+        default n
+        help
+            Pretends it is another time, or raining, and lets him do each of his
+            things, for 12 seconds each. Logs how fast each screen is drawn. A
+            real conversation still works, and comes first.
 endmenu

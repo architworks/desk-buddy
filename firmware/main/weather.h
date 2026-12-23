@@ -14,6 +14,10 @@ typedef struct {
     int temp, high, low, rain;
     // Minutes after midnight. Saved on the board, so we know them without the server too.
     int sunrise, sunset;
+
+    int hour_count, day_count;
+    struct { int hour, temp; } hours[7];             // every second hour, starting with this one
+    struct { int weekday, high, low; sky_t sky; } days[3];     // the days after today. weekday: 0 = Sunday
 } weather_t;
 
 void weather_init(void);

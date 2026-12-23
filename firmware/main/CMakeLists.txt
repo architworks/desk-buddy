@@ -1,6 +1,6 @@
 idf_component_register(SRCS "buddy.c" "state.c" "settings.c" "wifi.c" "setup_page.c" "link.c"
                             "ears.c" "speaker.c" "timers.c" "weather.c"
-                            "ui.c" "icons.c" "face.c" "moods.c" "props.c" "shapes.c" "draw.c" "text.c" "font.c" "screen.c" "touch.c"
+                            "ui.c" "icons.c" "sky.c" "acts.c" "face.c" "moods.c" "props.c" "shapes.c" "draw.c" "text.c" "font.c" "screen.c" "touch.c"
                        INCLUDE_DIRS "."
                        EMBED_TXTFILES "setup.html"
                        REQUIRES esp_lcd esp_driver_gpio esp_driver_spi esp_driver_i2c esp_driver_i2s esp_timer esp_hw_support

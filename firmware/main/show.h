@@ -26,4 +26,8 @@ void show_weather_card(const weather_card_t *card);
 void show_timer_card(int seconds);
 void show_no_card(void);
 
+// A whole page about one thing, with the face small in a corner
+typedef enum { NO_PAGE, WEATHER_PAGE, TIMERS_PAGE } page_id_t;
+void show_open(page_id_t page);
+
 void show_page(const char *text);            // only words, for setting up Wi-Fi. "" = back to the face

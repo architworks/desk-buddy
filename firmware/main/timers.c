@@ -23,6 +23,7 @@ typedef struct {
 
 static entry_t list[MOST];
 static int last_id;
+static int set_for[MOST];           // seconds. Not in entry_t, because saved alarms have its old shape
 static int64_t watch_started = -1, watch_total;   // stopwatch, in milliseconds
 
 static int64_t uptime(void) { return esp_timer_get_time() / 1000000; }
@@ -116,6 +117,7 @@ static bool add(entry_t *e, const cJSON *args, cJSON **data)
         if (list[i].kind != NONE) continue;
         e->id = ++last_id;
         list[i] = *e;
+        set_for[i] = e->kind == TIMER ? e->ends - uptime() : 0;
         if (e->kind != TIMER) save_alarms();
         *data = describe(e);
         return true;
@@ -230,11 +232,19 @@ timers_view_t timers_view(void)
         const entry_t *e = &list[i];
         if (e->kind == TIMER && (v.seconds < 0 || seconds_left(e) < v.seconds)) {
             v.seconds = seconds_left(e);
+            v.total = set_for[i];
             strlcpy(v.label, e->label, sizeof(v.label));
-        } else if ((e->kind == ONCE || e->kind == WEEKLY) && (!v.alarm || e->rings_at < v.alarm)) {
-            v.alarm = e->rings_at;
+        } else if (e->kind == ONCE || e->kind == WEEKLY) {
+            int place = v.alarm_count;                     // keep the first two, in order
+            while (place > 0 && e->rings_at < v.alarms[place - 1].at) place--;
+            if (place > 1) continue;
+            if (place == 0) v.alarms[1] = v.alarms[0];
+            v.alarms[place].at = e->rings_at;
+            v.alarms[place].days = e->kind == WEEKLY ? e->days : 0;
+            if (v.alarm_count < 2) v.alarm_count++;
         }
     }
+    v.stopwatch_seconds = watch_ms() / 1000;
     if (v.seconds < 0 && (watch_started >= 0 || watch_total > 0)) {
         v.stopwatch = true;
         v.seconds = watch_ms() / 1000;

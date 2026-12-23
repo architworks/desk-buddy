@@ -67,6 +67,8 @@ static void draw_hand(float x, float y, float angle, float mirror, bool pointing
     piece(&h, -9, -5, -6, -6, 6.6f, 0);
 }
 
+void props_hand(float x, float y, float angle) { draw_hand(x, y, angle, 1, false, 0); }
+
 // ---- The props ---------------------------------------------------------
 
 static void cheeks(float k, float x, float y)
@@ -193,13 +195,13 @@ static void glasses(float k, float x, float y, float t)
 {
     y -= (1 - k) * 120;                                     // slide down from above
     for (int side = -1; side <= 1; side += 2) {
-        dot_t p[12];
-        for (int i = 0; i < 12; i++) {                      // four corners of three points each
-            float a = PI / 2 * (i / 3) + PI / 4 * (i % 3);
-            float sx = (i / 3 == 0 || i / 3 == 3) ? 1 : -1, sy = i / 3 < 2 ? 1 : -1;
+        dot_t p[20];
+        for (int i = 0; i < 20; i++) {                      // four corners of five points each
+            float a = PI / 2 * (i / 5) + PI / 8 * (i % 5);
+            float sx = (i / 5 == 0 || i / 5 == 3) ? 1 : -1, sy = i / 5 < 2 ? 1 : -1;
             p[i] = (dot_t){ x + side * 46 + sx * 20 + cosf(a) * 11, y + sy * 14 + sinf(a) * 11 };
         }
-        draw_path(p, 12, true, 3.6f, ICE, 1);
+        draw_path(p, 20, true, 3.6f, ICE, 1);
         if (sinf(t * 0.8f + side * 0.3f) > 0.93f)           // a glint now and then
             draw_line(x + side * 46 + 8, y - 14, x + side * 46 + 18, y - 4, 2, WHITE, 0.8f);
     }

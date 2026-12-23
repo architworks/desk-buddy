@@ -3,6 +3,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <time.h>
 #include "cJSON.h"
 
@@ -20,7 +21,10 @@ typedef struct {
     int seconds;           // left on the timer that ends first, or on the stopwatch. -1 = neither
     bool stopwatch;
     char label[41];        // the timer's name
-    time_t alarm;          // when the next alarm rings, 0 = none
+    int total;             // how long the timer was set for
+    int stopwatch_seconds; // also when a timer runs
+    int alarm_count;       // at most the next two
+    struct { time_t at; uint8_t days; } alarms[2];   // days: 0 = only once, bit 0 = every Sunday, ...
 } timers_view_t;
 
 timers_view_t timers_view(void);

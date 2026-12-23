@@ -55,6 +55,38 @@ static int minutes_of_day(const cJSON *day, const char *name, int otherwise)
     return t.tm_hour * 60 + t.tm_min;
 }
 
+static void read_forecast(const cJSON *o, weather_t *w)
+{
+    const cJSON *hours = cJSON_GetObjectItem(o, "hours"), *days = cJSON_GetObjectItem(o, "days");
+    w->hour_count = w->day_count = 0;
+    for (int i = 0; i < 7; i++) {
+        const cJSON *hour = cJSON_GetArrayItem(hours, i * 2), *time = cJSON_GetObjectItem(hour, "time");
+        int temp = number(hour, "temp");
+        if (!cJSON_IsNumber(time) || temp == UNKNOWN) break;
+        time_t at = (time_t)time->valuedouble;
+        struct tm t;
+        localtime_r(&at, &t);
+        w->hours[i].hour = t.tm_hour;
+        w->hours[i].temp = temp;
+        w->hour_count++;
+    }
+    for (int i = 0; i < 3; i++) {
+        const cJSON *day = cJSON_GetArrayItem(days, i + 1);
+        const char *date = cJSON_GetStringValue(cJSON_GetObjectItem(day, "date"));
+        const char *sky = cJSON_GetStringValue(cJSON_GetObjectItem(day, "sky"));
+        struct tm t = { .tm_hour = 12, .tm_isdst = -1 };
+        if (!date || !sky || sscanf(date, "%d-%d-%d", &t.tm_year, &t.tm_mon, &t.tm_mday) != 3) break;
+        t.tm_year -= 1900;
+        t.tm_mon -= 1;
+        mktime(&t);                            // works out the day of the week
+        w->days[i].weekday = t.tm_wday;
+        w->days[i].high = number(day, "high");
+        w->days[i].low = number(day, "low");
+        w->days[i].sky = weather_sky(sky);
+        w->day_count++;
+    }
+}
+
 static bool read_answer(const char *text, weather_t *w)
 {
     cJSON *o = cJSON_Parse(text);
@@ -72,6 +104,7 @@ static bool read_answer(const char *text, weather_t *w)
         w->rain = number(today, "rain");
         w->sunrise = minutes_of_day(today, "sunrise", w->sunrise);
         w->sunset = minutes_of_day(today, "sunset", w->sunset);
+        read_forecast(o, w);
     }
     cJSON_Delete(o);
     return ok;

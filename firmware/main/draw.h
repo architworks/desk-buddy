@@ -5,6 +5,7 @@
 #include "screen.h"
 
 #define DOTS 32   // dots in a loop: half of them along the top, half back along the bottom
+#define MOST_DOTS 48   // in one path or solid shape
 
 typedef struct { float x, y; } dot_t;
 typedef struct { dot_t dot[DOTS]; } loop_t;
@@ -18,6 +19,7 @@ void draw_end(void);     // send the new one
 // a sky. Paint it, then show it. When it's off, the background is black.
 uint16_t (*draw_backdrop(void))[SCREEN_W];
 void draw_backdrop_show(bool on);
+void draw_to_backdrop(bool on);     // the shapes below change the backdrop now, not the picture
 
 // The shapes below don't count in screen pixels. They count in units of a view,
 // so the same face can be drawn at any size and in any place: the view starts at
@@ -27,6 +29,10 @@ void draw_view(float left, float top, float scale);
 // The same, turned by an angle around a point: from_x, from_y in the view goes
 // to x, y on the screen.
 void draw_view_turned(float x, float y, float from_x, float from_y, float scale, float angle);
+
+// A smaller view inside this one: its 0, 0 is at x, y here. Pop goes back.
+void draw_view_push(float x, float y, float scale, float angle);
+void draw_view_pop(void);
 
 void draw_dim(float brightness);   // every colour from now on: 1 = as given, 0 = black
 
@@ -40,7 +46,7 @@ void draw_circle(float x, float y, float radius, colour_t c, float strength);
 void draw_taper(float ax, float ay, float a_radius,
                 float bx, float by, float b_radius, colour_t c, float strength);
 
-// A pen line through up to DOTS points. closed joins the last one to the first.
+// A pen line through up to MOST_DOTS points. closed joins the last one to the first.
 void draw_path(const dot_t *points, int count, bool closed, float pen, colour_t c, float strength);
 
 // A closed, filled shape
@@ -48,6 +54,9 @@ void draw_solid(const dot_t *points, int count, float pen, colour_t c, float str
 
 // A circle outline
 void draw_ring(float x, float y, float radius, float pen, colour_t c, float strength);
+
+// A circle with round pieces missing, each of radius `bite`
+void draw_bitten(float x, float y, float radius, const dot_t *bites, int count, float bite, colour_t c, float strength);
 
 // Part of a ring, from the top and clockwise. part: 1 = all of it
 void draw_arc(float x, float y, float radius, float pen, float part, colour_t c, float strength);

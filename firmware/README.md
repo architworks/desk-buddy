@@ -24,6 +24,8 @@ The messages to and from the server are described in `../protocol/README.md`.
 | `timers.c` | Timers, alarms and the stopwatch |
 | `weather.c` | Gets the weather from the server every 15 minutes |
 | `ui.c`, `icons.c` | The screens: what goes where, and how one turns into the next |
+| `sky.c` | The sky at sunrise, at sunset, at night and in the rain |
+| `acts.c` | What he does on his own: reading, music, a cookie, chai, a ball, a nap |
 | `settings.c` | What the board remembers when it is off |
 | `setup_page.c`, `setup.html` | The page for entering your Wi-Fi with a phone |
 | `text.c`, `font.c` | Words on the screen. `tools/make_font.py` makes `font.c` |
@@ -66,6 +68,11 @@ This replaces everything saved on the board, including alarms.
 
 The Wi-Fi password and the token are stored on the board unencrypted, so anyone
 holding it could read them.
+
+## Looking at every screen
+
+A build with `CONFIG_BUDDY_TOUR=y` shows every screen for 12 seconds in turn, such
+as sunset and rain, and logs how fast each one is drawn.
 
 ## Testing without talking
 

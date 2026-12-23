@@ -21,9 +21,11 @@ static uint16_t before[TILES_DOWN];    // painted in the last one
 
 EXT_RAM_BSS_ATTR __attribute__((aligned(64))) static uint16_t backdrop[SCREEN_H][SCREEN_W];
 static bool backdrop_on, backdrop_new = true;
+static uint16_t (*canvas)[SCREEN_W] = picture;     // where shapes are painted
 
 static void mark(int x0, int y0, int x1, int y1)
 {
+    if (canvas != picture) return;
     int first = x0 / TILE_W, last = x1 / TILE_W;
     uint16_t bits = (2 << last) - (1 << first);
     for (int row = y0 / TILE_H; row <= y1 / TILE_H; row++) now[row] |= bits;
@@ -36,6 +38,8 @@ void draw_backdrop_show(bool on)
     backdrop_on = on;
     backdrop_new = true;
 }
+
+void draw_to_backdrop(bool on) { canvas = on ? backdrop : picture; }
 
 void draw_begin(void)
 {
@@ -65,7 +69,8 @@ void draw_end(void)
 
 // ---- From view units to screen pixels ---------------------------------
 
-static struct { float x, y, from_x, from_y, scale, c, s; } view = { 0, 0, 0, 0, 1, 1, 0 };
+typedef struct { float x, y, from_x, from_y, scale, c, s; } view_t;
+static view_t view = { 0, 0, 0, 0, 1, 1, 0 }, outer;
 static float dimmed = 1;
 
 void draw_view(float left, float top, float scale)
@@ -95,6 +100,16 @@ static inline dot_t on_screen(float x, float y)
     y -= view.from_y;
     return (dot_t){ view.x + x * view.c - y * view.s, view.y + x * view.s + y * view.c };
 }
+
+void draw_view_push(float x, float y, float scale, float angle)
+{
+    dot_t at = on_screen(x, y);
+    outer = view;
+    float c = cosf(angle) * scale, s = sinf(angle) * scale;
+    view = (view_t){ at.x, at.y, 0, 0, outer.scale * scale, outer.c * c - outer.s * s, outer.s * c + outer.c * s };
+}
+
+void draw_view_pop(void) { view = outer; }
 
 // ---- Painting ----------------------------------------------------------
 
@@ -154,7 +169,7 @@ static void paint(distance_fn distance, const void *shape,
             if (same < 1) same = 1;
             if (same > x1 - x + 1) same = x1 - x + 1;
 
-            uint16_t *p = &picture[y][x];
+            uint16_t *p = &canvas[y][x];
             x += same;
             if (amount <= 0) continue;                     // outside: nothing to do
             if (amount >= 1) {                             // fully inside: just copy
@@ -232,6 +247,28 @@ void draw_ring(float x, float y, float radius, float pen, colour_t c, float stre
     paint(ring_distance, &r, x - out, y - out, x + out, y + out, c, strength);
 }
 
+typedef struct { float x, y, radius, bite; int count; dot_t bites[4]; } bitten_t;
+
+static float bitten_distance(const void *shape, float x, float y)
+{
+    const bitten_t *b = shape;
+    float ex = x - b->x, ey = y - b->y, d = sqrtf(ex * ex + ey * ey) - b->radius;
+    for (int i = 0; i < b->count; i++) {
+        ex = x - b->bites[i].x;
+        ey = y - b->bites[i].y;
+        d = larger(d, b->bite - sqrtf(ex * ex + ey * ey));
+    }
+    return d;
+}
+
+void draw_bitten(float x, float y, float radius, const dot_t *bites, int count, float bite, colour_t c, float strength)
+{
+    dot_t at = on_screen(x, y);
+    bitten_t b = { at.x, at.y, radius * view.scale, bite * view.scale, count < 4 ? count : 4 };
+    for (int i = 0; i < b.count; i++) b.bites[i] = on_screen(bites[i].x, bites[i].y);
+    paint(bitten_distance, &b, at.x - b.radius, at.y - b.radius, at.x + b.radius, at.y + b.radius, c, strength);
+}
+
 // Part of a ring, from the top and clockwise. The ends are round.
 typedef struct { ring_t ring; float half, mid_x, mid_y, end_x, end_y; } arc_t;
 
@@ -288,9 +325,9 @@ void draw_box(float left, float top, float width, float height, float corner, co
 
 typedef struct {
     int count;                        // how many pieces of outline
-    float x[DOTS], y[DOTS];           // where each piece starts
-    float dx[DOTS], dy[DOTS];         // the step to its other end
-    float inv[DOTS];                  // 1 / length squared, worked out once
+    float x[MOST_DOTS], y[MOST_DOTS];           // where each piece starts
+    float dx[MOST_DOTS], dy[MOST_DOTS];         // the step to its other end
+    float inv[MOST_DOTS];                  // 1 / length squared, worked out once
     float left, right, top, bottom;   // the box around it
     float pen;
     float cut_x, cut_y, cut_radius;   // only for draw_circle_inside
@@ -298,9 +335,9 @@ typedef struct {
     // Things that stay the same along a whole row of pixels, so we work them
     // out once per row and not once per pixel
     float row;
-    float py[DOTS], py_dy[DOTS];
+    float py[MOST_DOTS], py_dy[MOST_DOTS];
     int crossings;
-    float cross_x[DOTS];              // where this row crosses the outline
+    float cross_x[MOST_DOTS];              // where this row crosses the outline
 } placed_t;
 
 static void place(placed_t *l, const dot_t *points, int count, bool closed,
@@ -440,7 +477,7 @@ void draw_mask(const uint8_t *shades, int width, int height, int left, int top, 
         for (int x = x0; x < x1; x++, i++) {
             int a = amount[i & 1 ? shades[i / 2] & 15 : shades[i / 2] >> 4];
             if (!a) continue;
-            uint16_t *p = &picture[y][x];
+            uint16_t *p = &canvas[y][x];
             int r = *p >> 11, g = (*p >> 5) & 63, b = *p & 31;
             r += (cr - r) * a >> 8;
             g += (cg - g) * a >> 8;

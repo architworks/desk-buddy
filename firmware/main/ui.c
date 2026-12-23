@@ -2,16 +2,20 @@
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "esp_attr.h"
+#include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "acts.h"
 #include "draw.h"
 #include "ears.h"
 #include "face.h"
 #include "icons.h"
 #include "show.h"
+#include "sky.h"
 #include "speaker.h"
 #include "text.h"
 
@@ -38,6 +42,7 @@ typedef struct {
     card_t card;
     weather_card_t weather_card;
     int timer_card;
+    page_id_t open;
 } picture_t;
 
 static picture_t wanted = { .timers = { .seconds = -1 }, .mood = MOOD_IDLE };
@@ -57,6 +62,7 @@ void show_timers(const timers_view_t *t)    { CHANGE(wanted.timers = *t); }
 void show_weather(const weather_t *w, bool wifi) { CHANGE(wanted.weather = *w; wanted.wifi = wifi); }
 void show_weather_card(const weather_card_t *c)  { CHANGE(wanted.card = WEATHER_CARD; wanted.weather_card = *c); }
 void show_timer_card(int seconds)           { CHANGE(wanted.card = TIMER_CARD; wanted.timer_card = seconds); }
+void show_open(page_id_t page)              { CHANGE(wanted.open = page); }
 void show_no_card(void)                     { CHANGE(wanted.card = NO_CARD); }
 
 void show_said(const char *sentence)
@@ -87,7 +93,8 @@ static void pull(spring_t *s, float to, float dt)
 static spring_t face_x = { 240 }, face_y = { 112 }, face_size = { 1.3f };
 
 // How visible each part is: 0 = gone, 1 = there
-static float home_seen, night_seen, bars_seen, words_seen, card_seen, ring_seen, notice_seen;
+static float rain_seen, umbrella_open;
+static float home_seen, night_seen, bars_seen, words_seen, card_seen, ring_seen, notice_seen, page_seen;
 
 static void fade(float *seen, bool on, float dt)
 {
@@ -187,10 +194,10 @@ static void draw_home(const picture_t *p, float seen)
         text_draw(text, 322, 300, PX18, LEFT, INK, seen * FAINT);
         return;
     }
-    icon_bell(360, 274, 1.05f, INK, p->timers.alarm ? seen : seen * 0.4f);
-    if (p->timers.alarm) {
+    icon_bell(360, 274, 1.05f, INK, p->timers.alarm_count ? seen : seen * 0.4f);
+    if (p->timers.alarm_count) {
         struct tm at;
-        localtime_r(&p->timers.alarm, &at);
+        localtime_r(&p->timers.alarms[0].at, &at);
         clock_text(text, sizeof(text), &at);
         text_draw(text, 382, 276, PX27, LEFT, INK, seen);
         day_text(text, sizeof(text), &at);
@@ -206,12 +213,63 @@ static void draw_night(const picture_t *p, float seen)
     char text[16];
     clock_text(text, sizeof(text), &now_tm);
     text_draw(text, 456, 192, PX80, RIGHT, NIGHT, seen);
-    if (!p->timers.alarm) return;
+    if (!p->timers.alarm_count) return;
     struct tm at;
-    localtime_r(&p->timers.alarm, &at);
+    localtime_r(&p->timers.alarms[0].at, &at);
     clock_text(text, sizeof(text), &at);
     text_draw(text, 456, 227, PX18, RIGHT, NIGHT, seen * 0.8f);
     icon_bell(456 - text_width(text, PX18) - 18, 221, 0.75f, NIGHT, seen * 0.8f);
+}
+
+// ---- The sky behind it all ---------------------------------------------
+
+#define UNDER_UMBRELLA 160       // how low his eyes are then
+#define AROUND 40                // minutes before and after sunrise and sunset
+
+static bool umbrella_painted;
+
+static bool is_wet(const picture_t *p)
+{
+    int old;
+    return have_weather(p, &old) && old < 2 &&
+           (p->weather.sky == SKY_DRIZZLE || p->weather.sky == SKY_RAIN || p->weather.sky == SKY_STORM);
+}
+
+// Painting a whole sky takes a moment, and so does sending it. So it's painted
+// once a minute, and it fades in steps.
+static void update_sky(const picture_t *p, int minute, bool on, bool wet, bool talking, float dt)
+{
+    static float light, wetness;
+    static int painted_minute = -1, painted_step = 0, painted_wet = -1;
+    // Once the umbrella is open it stands still, so it can be part of the picture behind him
+    bool umbrella = umbrella_open >= 1 && fabsf(face_y.now - UNDER_UMBRELLA) < 0.4f && fabsf(face_x.now - 240) < 0.4f;
+    float to = !on ? 0 : talking ? 0.38f : 1;              // darker behind words, so they stay readable
+    float step = dt * 2;
+    light += limit(to - light, -step, step);
+    if (light == 0) wetness = wet;                         // nobody sees it change
+    else wetness += limit((wet ? 1 : 0) - wetness, -dt / 2, dt / 2);
+
+    int steps = ceilf(light * 6), wet_steps = roundf(wetness * 4);
+    if (steps == 0) {
+        if (painted_step) draw_backdrop_show(false);
+        painted_step = 0;
+        umbrella_painted = false;
+        return;
+    }
+    if (light == to) steps |= 0x100;                       // the last step is exact
+    if (umbrella) steps |= 0x200;
+    if (steps == painted_step && minute == painted_minute && wet_steps == painted_wet) return;
+    sky_paint(minute / 60.0f, p->weather.sunrise / 60.0f, p->weather.sunset / 60.0f, wet_steps / 4.0f,
+              light == to ? to : (steps & 15) / 6.0f);
+    umbrella_painted = umbrella;
+    if (umbrella) {
+        draw_to_backdrop(true);
+        sky_umbrella(240, UNDER_UMBRELLA, 1);
+        draw_to_backdrop(false);
+    }
+    painted_step = steps;
+    painted_minute = minute;
+    painted_wet = wet_steps;
 }
 
 // ---- Listening ---------------------------------------------------------
@@ -235,7 +293,6 @@ static void draw_bars(bool follow_up, float seen, float dt)
 
 #define ROOM 432                 // pixels in a line
 #define PAGES 40
-#define PACE 15.0f               // letters a second, until we know better
 
 typedef struct { short start[2], length[2]; short end; } page_t;   // one or two lines. All are places in `script`.
 EXT_RAM_BSS_ATTR static char script[SAID];
@@ -295,18 +352,33 @@ static void make_pages(void)
 }
 
 // Nobody tells us when each word is spoken. But we know how much sound has been
-// played, and people say about the same number of letters every second.
+// played, and his voice takes about the same time for every letter.
+#define LETTER 0.078f            // seconds, measured on his own answers
+#define LAST_SILENCE 0.3f        // each answer ends with this much
+
 static void follow_the_voice(float dt)
 {
     static float played;
     float now = speaker_played(), step = now - played;
     played = now;
     if (step < 0 || step > 1) step = 0;                    // a new answer started
-    float left = strlen(script) - spoken;
-    float pace = PACE;
-    // Once all the sound is here, we know exactly how long the rest will take
-    if (speaker_has_all()) pace = limit(left / fmaxf(speaker_waiting() + 0.05f, 0.05f), 8, 40);
-    spoken = fminf(spoken + step * pace, strlen(script));
+
+    float letter = LETTER;
+    if (speaker_has_all()) {                               // now we know exactly how long the rest takes
+        int left = 0;
+        for (const char *c = script + (int)spoken; *c; c++) left += isalnum((unsigned char)*c) != 0;
+        letter = limit((speaker_waiting() + step - LAST_SILENCE) / fmaxf(left, 1), 0.02f, 0.12f);
+    }
+    float letters = step / letter;
+    while (script[(int)spoken] && letters > 0) {
+        if (isalnum((unsigned char)script[(int)spoken])) {
+            float part = fminf(letters, (int)spoken + 1 - spoken);
+            spoken += part;
+            letters -= part;
+        } else {
+            spoken = (int)spoken + 1;                      // spaces and commas take no time
+        }
+    }
 
     int page = 0;
     while (page < page_count - 1 && spoken >= pages[page].end) page++;
@@ -336,6 +408,130 @@ static void draw_words(float seen)
             i += n;
         }
     }
+}
+
+// ---- Whole pages -------------------------------------------------------
+
+static const char *DAYS[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+
+static void draw_rule(float x, float y, float width, float seen)
+{
+    draw_box(x, y, width, 1.2f, 0, INK, seen * 0.16f);
+}
+
+static void draw_weather_page(const picture_t *p, float seen)
+{
+    static const char *WORDS[] = { "Clear", "Partly cloudy", "Cloudy", "Foggy", "Drizzle", "Raining", "Snowing", "Stormy" };
+    const weather_t *w = &p->weather;
+    char text[48];
+    int old;
+    if (!have_weather(p, &old)) {
+        icon_cloud(240, 112, 2.6f, INK, seen * 0.4f);
+        text_draw("No weather right now", 240, 186, PX27, CENTRE, INK, seen);
+        text_draw("I'll keep trying", 240, 218, PX18, CENTRE, INK, seen * FAINT);
+        return;
+    }
+    icon_sky(w->sky, w->daylight, 50, 58, 2.3f, seen);
+    snprintf(text, sizeof(text), "%d" DEGREE, w->temp);
+    text_draw(text, 88, 80, PX60, LEFT, INK, seen);
+    float x = fmaxf(200, 88 + text_width(text, PX60) + 18);
+    text_draw(WORDS[w->sky], x, 56, PX27, LEFT, INK, seen);
+    if (old >= 1) {
+        snprintf(text, sizeof(text), old == 1 ? "From an hour ago" : "From %d hours ago", old);
+        text_draw(text, x, 80, PX18, LEFT, SUN, seen);
+    } else if (w->high != UNKNOWN && w->low != UNKNOWN) {
+        snprintf(text, sizeof(text), "High %d" DEGREE ", low %d" DEGREE, w->high, w->low);
+        text_draw(text, x, 80, PX18, LEFT, INK, seen * FAINT);
+    }
+
+    // The next twelve hours, as one smooth line
+    int low = 100, high = -100;
+    for (int i = 0; i < w->hour_count; i++) {
+        low = w->hours[i].temp < low ? w->hours[i].temp : low;
+        high = w->hours[i].temp > high ? w->hours[i].temp : high;
+    }
+    float per_degree = 42.0f / (high - low > 6 ? high - low : 6), before = 0;
+    for (int i = 0; i < w->hour_count; i++) {
+        float px = 36 + i * 68, py = 190 - (w->hours[i].temp - low) * per_degree;
+        if (i) {
+            dot_t line[9];
+            for (int n = 0; n < 9; n++) {                  // level at both ends, so the pieces join smoothly
+                float u = n / 8.0f, v = 1 - u, end = 3 * v * u * u + u * u * u;
+                line[n] = (dot_t){ px - 68 + 68 * u, before + (py - before) * end };
+            }
+            draw_path(line, 9, false, 1.5f, SUN, seen);
+        }
+        before = py;
+    }
+    for (int i = 0; i < w->hour_count; i++) {
+        float px = 36 + i * 68, py = 190 - (w->hours[i].temp - low) * per_degree;
+        int hour = w->hours[i].hour;
+        draw_circle(px, py, 4, SUN, seen);
+        snprintf(text, sizeof(text), "%d" DEGREE, w->hours[i].temp);
+        text_draw(text, px + 2, py - 14, PX18, CENTRE, INK, seen);
+        if (i) snprintf(text, sizeof(text), "%d %s", hour % 12 ? hour % 12 : 12, hour < 12 ? "am" : "pm");
+        text_draw(i ? text : "Now", px, 226, PX18, CENTRE, INK, seen * FAINT);
+    }
+
+    draw_rule(24, 246, 432, seen);
+    for (int i = 0; i < w->day_count; i++) {
+        float dx = 24 + i * 152;
+        text_draw(DAYS[w->days[i].weekday], dx, 288, PX18, LEFT, INK, seen * FAINT);
+        icon_sky(w->days[i].sky, true, dx + 50, 282, 0.95f, seen);
+        if (w->days[i].high == UNKNOWN || w->days[i].low == UNKNOWN) continue;
+        snprintf(text, sizeof(text), "%d" DEGREE, w->days[i].high);
+        text_draw(text, dx + 70, 288, PX18, LEFT, INK, seen);
+        snprintf(text, sizeof(text), "%d" DEGREE, w->days[i].low);
+        text_draw(text, dx + 103, 288, PX18, LEFT, INK, seen * FAINT);
+    }
+}
+
+static void draw_timers_page(const picture_t *p, float seen)
+{
+    const timers_view_t *v = &p->timers;
+    char text[48];
+    bool timing = v->seconds >= 0 && !v->stopwatch;
+    draw_ring(120, 126, 86, 3.5f, INK, seen * 0.12f);
+    if (timing) {
+        draw_arc(120, 126, 86, 3.5f, v->total ? (float)v->seconds / v->total : 1, SUN, seen);
+        countdown_text(text, sizeof(text), v->seconds);
+        text_draw(text, 120, 136, strlen(text) > 5 ? PX27 : PX40, CENTRE, INK, seen);
+        text_plain(v->label[0] ? v->label : "Timer", text, sizeof(text));
+        text[0] = toupper((unsigned char)text[0]);
+        while (text_width(text, PX18) > 130 && strlen(text) > 4) strcpy(text + strlen(text) - 4, "...");
+        text_draw(text, 120, 162, PX18, CENTRE, INK, seen * FAINT);
+    } else {
+        text_draw("No timer", 120, 134, PX27, CENTRE, INK, seen);
+        text_draw("Ask me for one", 120, 260, PX18, CENTRE, INK, seen * FAINT);
+    }
+
+    if (!v->alarm_count) {
+        text_draw("No alarm", 264, 102, PX27, LEFT, INK, seen);
+        text_draw("Ask me to wake you", 264, 126, PX18, LEFT, INK, seen * FAINT);
+        draw_rule(264, 143, 192, seen);
+    }
+    for (int i = 0; i < v->alarm_count; i++) {
+        float y = 66 + i * 78;
+        struct tm at;
+        localtime_r(&v->alarms[i].at, &at);
+        snprintf(text, sizeof(text), "%d:%02d %s", at.tm_hour % 12 ? at.tm_hour % 12 : 12, at.tm_min, at.tm_hour < 12 ? "am" : "pm");
+        text_draw(text, 264, y + 36, PX27, LEFT, INK, seen);
+        int days = v->alarms[i].days;
+        if (days == 127) strcpy(text, "Every day");
+        else if (days == 62) strcpy(text, "Weekdays");
+        else if (days == 65) strcpy(text, "Weekends");
+        else if (!days) day_text(text, sizeof(text), &at);
+        else {
+            text[0] = 0;
+            for (int d = 0; d < 7; d++)
+                if (days >> d & 1) { strcat(text, text[0] ? " " : ""); strcat(text, DAYS[d]); }
+        }
+        text_draw(text, 264, y + 60, PX18, LEFT, INK, seen * FAINT);
+        draw_rule(264, y + 77, 192, seen);
+    }
+    countdown_text(text, sizeof(text), v->stopwatch_seconds);
+    text_draw(text, 264, 258, PX27, LEFT, INK, seen);
+    text_draw("Stopwatch", 264, 282, PX18, LEFT, INK, seen * FAINT);
 }
 
 // ---- Beside him, and ringing -------------------------------------------
@@ -397,6 +593,45 @@ static void draw_page(const char *text)
 
 // ------------------------------------------------------------------------
 
+#if CONFIG_BUDDY_TOUR
+// Every screen in turn, for looking at them and timing them. See Kconfig.projbuild.
+static void tour(picture_t *p, float dt)
+{
+    static const struct { const char *name; short minute; sky_t sky; scene_t scene; mood_t mood; act_t act; page_id_t page; } STOPS[] = {
+        { "home", 12 * 60, SKY_CLEAR }, { "sunrise", 398, SKY_CLEAR }, { "sunset", 1075, SKY_CLEAR },
+        { "rain", 15 * 60, SKY_RAIN }, { "night", 1, SKY_CLEAR },
+        { "listening", 12 * 60, SKY_CLEAR, SCENE_LISTENING, MOOD_LISTENING },
+        { "thinking", 12 * 60, SKY_CLEAR, SCENE_THINKING, MOOD_THINKING },
+        { "ringing", 12 * 60, SKY_CLEAR, SCENE_RINGING, MOOD_EXCITED },
+        { "reading", 720, SKY_CLEAR, 0, 0, READING }, { "music", 720, SKY_CLEAR, 0, 0, MUSIC },
+        { "cookie", 720, SKY_CLEAR, 0, 0, COOKIE }, { "chai", 720, SKY_CLEAR, 0, 0, CHAI },
+        { "ball", 720, SKY_CLEAR, 0, 0, BALL }, { "nap", 720, SKY_CLEAR, 0, 0, NAP },
+        { "weather page", 720, SKY_CLEAR, 0, 0, 0, WEATHER_PAGE }, { "timers page", 720, SKY_CLEAR, 0, 0, 0, TIMERS_PAGE },
+    };
+    static int stop, frames;
+    static float spent;
+    spent += dt;
+    frames++;
+    if (spent > 12) {
+        ESP_LOGI("tour", "%s: %.1f frames a second", STOPS[stop].name, frames / spent);
+        stop = (stop + 1) % (sizeof(STOPS) / sizeof(STOPS[0]));
+        spent = frames = 0;
+        if (STOPS[stop].act) acts_start(STOPS[stop].act);
+    }
+    if (p->scene != SCENE_HOME) return;
+    now_tm.tm_hour = STOPS[stop].minute / 60;
+    now_tm.tm_min = STOPS[stop].minute % 60;
+    clock_set = true;
+    p->weather.sky = STOPS[stop].sky;
+    p->weather.updated = time(NULL);
+    if (p->weather.temp == UNKNOWN) p->weather.temp = 21;
+    p->scene = STOPS[stop].scene;
+    p->mood = STOPS[stop].mood;
+    p->open = STOPS[stop].page;
+    strcpy(p->title, "Pasta's done");
+}
+#endif
+
 void ui_init(void)
 {
     lock = xSemaphoreCreateMutex();
@@ -428,17 +663,26 @@ void ui_frame(float dt)
     time_t now = time(NULL);
     clock_set = now > 1700000000;                          // otherwise it says 1970
     localtime_r(&now, &now_tm);
+#if CONFIG_BUDDY_TOUR
+    tour(&p, dt);
+#endif
     int minute = now_tm.tm_hour * 60 + now_tm.tm_min;
 
     // 1. What kind of moment is it?
     static float awake;                                    // seconds he stays up after a conversation at night
-    if (p.scene != SCENE_HOME) awake = 6;
+    bool page = p.open != NO_PAGE && (p.scene == SCENE_HOME || p.scene == SCENE_FOLLOW_UP);
+    if (p.scene != SCENE_HOME || page) awake = 6;
     else awake = fmaxf(awake - dt, 0);
     bool night = clock_set && (minute >= 22 * 60 || minute < p.weather.sunrise - 14);
     bool asleep = p.scene == SCENE_HOME && night && awake <= 0;
+    bool home = p.scene == SCENE_HOME && !asleep && !page, wet = is_wet(&p);
+    bool sunrise = clock_set && !wet && abs(minute - p.weather.sunrise) <= AROUND;
+    bool sunset = clock_set && !wet && abs(minute - p.weather.sunset) <= AROUND;
+
+    act_t act = acts_update(dt, home && !night && !sunrise && !sunset, now_tm.tm_hour);
 
     mood_t mood = p.mood;
-    if (p.scene == SCENE_HOME) mood = asleep ? MOOD_ASLEEP : night ? MOOD_SLEEPY : MOOD_IDLE;
+    if (p.scene == SCENE_HOME) mood = act ? acts_mood() : asleep ? MOOD_ASLEEP : night ? MOOD_SLEEPY : sunrise ? MOOD_CALM : sunset ? MOOD_CONTENT : MOOD_IDLE;
     static mood_t mood_now = MOOD_IDLE;
     if (mood != mood_now) face_set_mood(mood_now = mood);
 
@@ -448,6 +692,11 @@ void ui_frame(float dt)
     switch (p.scene) {
     case SCENE_HOME:
         if (asleep) { x = 122; y = 176; size = 0.95f; }
+        else if (act == BALL) size = 1.18f;
+        else if (act == NAP) { y = 126; size = 1.18f; }
+        else if (act == MUSIC) { y = 124 + acts_bounce(); size = 1.08f; }
+        else if (act) size = 1.08f;
+        else if (wet) { y = UNDER_UMBRELLA; size = 1.02f; }           // room for the umbrella
         break;
     case SCENE_LISTENING: case SCENE_FOLLOW_UP: case SCENE_THINKING:
         y = 122; size = 1.4f;
@@ -460,42 +709,55 @@ void ui_frame(float dt)
         y = 88; size = 1;
         break;
     }
+    if (page) { x = 438; y = 30; size = 0.3f; }
     for (int i = 0; i < 4; i++) {                          // small steps keep the springs steady
         pull(&face_x, x, dt / 4);
         pull(&face_y, y, dt / 4);
         pull(&face_size, size, dt / 4);
     }
-    fade(&home_seen, p.scene == SCENE_HOME && !asleep, dt);
+    fade(&home_seen, home, dt);
+    fade(&rain_seen, wet && p.scene != SCENE_RINGING, dt / 3);
+    fade(&umbrella_open, wet && home && !act, dt / 2);
     fade(&night_seen, asleep, dt);
-    fade(&bars_seen, p.scene == SCENE_LISTENING || p.scene == SCENE_FOLLOW_UP, dt);
+    fade(&bars_seen, p.scene == SCENE_LISTENING || (p.scene == SCENE_FOLLOW_UP && !page), dt);
+    fade(&page_seen, page, dt);
     fade(&words_seen, speaking, dt);
     fade(&card_seen, card, dt);
     fade(&ring_seen, p.scene == SCENE_RINGING, dt);
     fade(&notice_seen, p.scene == SCENE_NOTICE, dt);
     static card_t last_card;                               // still needed while it fades out
     static bool follow_up;
+    static page_id_t last_page;
+    if (page) last_page = p.open;
     if (card) last_card = p.card;
     if (bars_seen > 0 && p.scene != SCENE_THINKING) follow_up = p.scene == SCENE_FOLLOW_UP;
 
-    face_talk(speaker_loudness(), dt);
+    face_talk(act ? acts_mouth() : speaker_loudness(), dt);
     for (int i = 0; i < 2; i++) face_update(dt / 2);       // its springs want small steps too
     follow_the_voice(dt);
 
     // 3. Draw it, from back to front
+    update_sky(&p, minute, (night || sunrise || sunset || wet) && p.scene != SCENE_RINGING, wet, !home && !asleep, dt);
     draw_begin();
     draw_view(0, 0, 1);
+    if (rain_seen > 0) sky_rain(t, umbrella_open > 0.5f, rain_seen * (home || asleep ? 1 : 0.4f));
     if (home_seen > 0) draw_home(&p, home_seen);
     if (night_seen > 0) draw_night(&p, night_seen);
     if (card_seen > 0) draw_card(&p, last_card, card_seen);
     if (bars_seen > 0) draw_bars(follow_up, bars_seen, dt);
+    if (page_seen > 0 && last_page == WEATHER_PAGE) draw_weather_page(&p, page_seen);
+    if (page_seen > 0 && last_page == TIMERS_PAGE) draw_timers_page(&p, page_seen);
     if (words_seen > 0) draw_words(words_seen);
     if (notice_seen > 0) draw_notice(p.notice, notice_seen);
 
+    if (umbrella_open > 0 && !umbrella_painted) sky_umbrella(face_x.now, face_y.now, umbrella_open);
     draw_dim(1 - night_seen * 0.38f);
-    draw_view_turned(face_x.now, face_y.now, FACE_SIZE / 2, 106, face_size.now, 0);
+    draw_view_turned(face_x.now, face_y.now, FACE_SIZE / 2, 106, face_size.now, acts_tilt());
     face_draw();
+    acts_draw();
     draw_view(0, 0, 1);
     draw_dim(1);
+    acts_draw_ball();
 
     if (ring_seen > 0) draw_ringing(&p, ring_seen);
     draw_end();                                            // waits here while the last picture goes out

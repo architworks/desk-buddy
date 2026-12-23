@@ -116,6 +116,13 @@ void face_talk(float loudness, float dt)
     talk += (loudness - talk) * fminf(dt * (loudness > talk ? 30 : 12), 1);
 }
 
+void face_look(float x, float y)
+{
+    goal[0].glance_x = goal[1].glance_x = x;
+    goal[0].glance_y = goal[1].glance_y = y;
+    next_glance = 0.5f;
+}
+
 void face_update(float dt)
 {
     const mood_info_t *m = &mood_table[mood];

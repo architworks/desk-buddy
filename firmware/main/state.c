@@ -29,6 +29,7 @@
 #define NOTICE_TIME   5000         // how long a problem stays on the screen
 #define GOOD_NEWS_TIME 3000
 #define RING_TIME    60000
+#define PAGE_TIME    25000         // how long a page about the weather or timers stays open
 
 #define QUIETEST 10                // percent
 
@@ -45,6 +46,8 @@ static bool followup;              // it came without "Hey Buddy"
 static bool listen_after;          // the server wants to hear a follow-up
 static mood_t mood = MOOD_CONTENT; // of the last answer. It stays on until the next one, or the conversation ends.
 static ring_t ring;
+static page_id_t page, next_page;  // open now, and to open once the answer has been spoken
+static int64_t page_over;          // when it closes
 static int64_t give_up, notice_over;   // when, in ms since power-on. 0 = not waiting
 
 static int64_t now(void) { return esp_timer_get_time() / 1000; }
@@ -77,6 +80,14 @@ static void go(state_t next, mood_t face)
     state = next;
     give_up = notice_over = 0;
     show_scene(SCENES[next], face);
+}
+
+static void open_page(page_id_t which)
+{
+    page = which;
+    next_page = NO_PAGE;
+    page_over = now() + PAGE_TIME;
+    show_open(page);
 }
 
 static void wait_for_wake(void)
@@ -129,6 +140,7 @@ static void question(const char *reason)
     mood = MOOD_CONTENT;           // in case the answer comes without one
     show_said(NULL);
     show_no_card();
+    open_page(NO_PAGE);
 }
 
 // ---- Ringing -----------------------------------------------------------
@@ -138,6 +150,7 @@ static void start_ringing(void)
     ESP_LOGI(TAG, "%s %d is ringing", ring.alarm ? "Alarm" : "Timer", ring.id);
     speaker_stop();
     ears_rest();
+    open_page(NO_PAGE);
     go(RINGING, MOOD_EXCITED);
     give_up = now() + RING_TIME;
     char title[56];                // "Pasta's done", "Timer's done" or "Wake up"
@@ -236,12 +249,21 @@ static void weather_card(const cJSON *m)
     show_weather_card(&card);
 }
 
+static bool page_command(const cJSON *args)
+{
+    const char *name = text_of(args, "page");
+    if (strcmp(name, "home") == 0) { open_page(NO_PAGE); return true; }
+    next_page = strcmp(name, "weather") == 0 ? WEATHER_PAGE : strcmp(name, "timers") == 0 ? TIMERS_PAGE : NO_PAGE;
+    return next_page != NO_PAGE;
+}
+
 static void do_command(const cJSON *m)
 {
     cJSON *data = NULL, *result = cJSON_CreateObject();
     const cJSON *args = cJSON_GetObjectItem(m, "args");
     bool ok = strcmp(text_of(m, "name"), "volume") == 0 ? volume_command(args, &data)
-                                                       : timers_command(text_of(m, "name"), args, &data);
+            : strcmp(text_of(m, "name"), "screen.show") == 0 ? page_command(args)
+            : timers_command(text_of(m, "name"), args, &data);
     if (ok && strcmp(text_of(m, "name"), "timer.set") == 0)
         show_timer_card(cJSON_GetNumberValue(cJSON_GetObjectItem(args, "seconds")));
     ESP_LOGI(TAG, "Command %s: %s", text_of(m, "name"), ok ? "done" : "refused");
@@ -381,6 +403,8 @@ static void every_moment(void)     // about ten times a second
         start_ringing();
         return;
     }
+    if (next_page && (state == FOLLOW_UP || state == WAITING)) open_page(next_page);
+    if (page && now() > page_over) open_page(NO_PAGE);
     timers_view_t timers = timers_view();
     show_timers(&timers);
     weather_tick(state == WAITING && wifi_is_up());
