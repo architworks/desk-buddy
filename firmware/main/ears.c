@@ -197,7 +197,10 @@ static void listen_task(void *unused)
             told = true;
             state_post(NOTE_NO_SPEECH, 0);
         }
-        if (told) speech = 0;
+        if (told) {
+            ESP_LOGI(TAG, "Listened for %d ms: %d of speech since the last pause, then %d of silence", total, speech, silence);
+            speech = 0;
+        }
     }
 }
 

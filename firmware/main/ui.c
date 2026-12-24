@@ -37,7 +37,7 @@ static float limit(float v, float low, float high) { return fminf(fmaxf(v, low),
 
 // ---- What to show. Other tasks change this while we draw, so take turns ----
 
-typedef enum { NO_CARD, WEATHER_CARD } card_t;
+typedef enum { NO_CARD, WEATHER_CARD, TIMER_CARD } card_t;
 
 typedef struct {
     scene_t scene;
@@ -48,6 +48,8 @@ typedef struct {
     bool wifi;
     card_t card;
     weather_card_t weather_card;
+    int timer_card;              // for how many seconds it was set
+    time_t timer_card_end;
     page_id_t open;
 } picture_t;
 
@@ -68,6 +70,7 @@ void show_page(const char *text)            { CHANGE(strlcpy(wanted.page, text, 
 void show_timers(const timers_view_t *t)    { CHANGE(wanted.timers = *t); }
 void show_weather(const weather_t *w, bool wifi) { CHANGE(wanted.weather = *w; wanted.wifi = wifi); }
 void show_weather_card(const weather_card_t *c)  { CHANGE(wanted.card = WEATHER_CARD; wanted.weather_card = *c); }
+void show_timer_card(int seconds)           { CHANGE(wanted.card = TIMER_CARD; wanted.timer_card = seconds; wanted.timer_card_end = time(NULL) + seconds); }
 void show_open(page_id_t page)              { CHANGE(wanted.open = page); }
 void show_no_card(void)                     { CHANGE(wanted.card = NO_CARD); }
 
@@ -217,11 +220,45 @@ static void draw_home(const picture_t *p, float seen)
 // The timer has one place, on every screen that isn't a page: the top left corner
 static float cross_x(const timers_view_t *v) { return v->seconds >= 3600 ? 152 : 122; }
 
-static void draw_timer(const timers_view_t *v, float seen, float cross)
+// A new timer starts as a big ring while he says so. Then it shrinks into its corner.
+static float grown = 1;          // 0 = the big ring, 1 = the small time
+static float ring_in;            // how far the ring has slid in
+
+static float between(float from, float to, float part) { return from + (to - from) * part; }
+
+static void draw_new_timer(const picture_t *p, const timers_view_t *v, float seen)
+{
+    int left = limit(p->timer_card_end - time(NULL), 0, p->timer_card);
+    char big[16], small[16];
+    countdown_text(big, sizeof(big), left);
+    countdown_text(small, sizeof(small), v->seconds);
+    bool hours = strlen(big) > 5;
+
+    float m = 1 - powf(1 - grown, 3);                      // starts fast, ends softly
+    float x = between(130, 22 + text_width(small, PX27) / 2, m) - (1 - ring_in) * 30;
+    float y = between(104, 31, m), radius = between(66, 34, m), pen = between(3, 1.5f, m);
+    float ring = seen * limit((1 - m) * 2, 0, 1);
+    draw_ring(x, y, radius, pen, INK, ring * 0.12f);
+    draw_arc(x, y, radius, pen, p->timer_card > 0 ? (float)left / p->timer_card : 1, SUN, ring);
+
+    // The letters come in fixed sizes, so one size fades into the other on the way
+    float swap = limit((m - 0.3f) / 0.4f, 0, 1), line = between(hours ? 113 : 118, 40, m);
+    colour_t c = { between(INK.r, SUN.r, m), between(INK.g, SUN.g, m), between(INK.b, SUN.b, m) };
+    if (swap < 1) text_draw(big, x, line, hours ? PX27 : PX40, CENTRE, c, seen * (1 - swap));
+    if (swap > 0) text_draw(small, x, line, PX27, CENTRE, c, seen * swap);
+}
+
+static void draw_timer(const picture_t *p, const timers_view_t *v, float seen, float cross)
 {
     char text[48];
-    countdown_text(text, sizeof(text), v->seconds);
-    text_draw(text, 22, 40, PX27, LEFT, SUN, seen);
+    if (grown < 1) {
+        draw_new_timer(p, v, fminf(seen, ring_in));
+        seen *= limit((grown - 0.7f) / 0.3f, 0, 1);        // the name comes last
+        if (seen <= 0) return;
+    } else {
+        countdown_text(text, sizeof(text), v->seconds);
+        text_draw(text, 22, 40, PX27, LEFT, SUN, seen);
+    }
     text_plain(v->stopwatch ? "Stopwatch" : v->label[0] ? v->label : "Timer", text, sizeof(text));
     text[0] = toupper((unsigned char)text[0]);
     while (text_width(text, PX18) > 96 && strlen(text) > 4) strcpy(text + strlen(text) - 4, "...");
@@ -849,7 +886,10 @@ void ui_frame(float dt)
     if (mood != mood_now) face_set_mood(mood_now = mood);
 
     // 2. Where does everything go?
-    bool speaking = p.scene == SCENE_SPEAKING, card = speaking && p.card != NO_CARD;
+    bool speaking = p.scene == SCENE_SPEAKING, card = speaking && p.card == WEATHER_CARD;
+    bool timing = p.timers.seconds >= 0 && p.scene != SCENE_RINGING && !page;
+    if (p.card == TIMER_CARD && p.scene == SCENE_THINKING && corner_seen <= 0) timing = false;   // the ring comes first
+    bool big = timing && speaking && p.card == TIMER_CARD;
     float x = 240, y = 112, size = 1.3f;
     switch (p.scene) {
     case SCENE_HOME:
@@ -866,6 +906,7 @@ void ui_frame(float dt)
     case SCENE_SPEAKING: case SCENE_NOTICE:
         y = 104; size = 1.12f;
         if (card) { x = 116; size = 0.86f; }
+        if (big)  { x = 364; size = 0.86f; }
         break;
     case SCENE_RINGING:
         y = 88; size = 1;
@@ -887,10 +928,14 @@ void ui_frame(float dt)
     fade(&words_seen, speaking, dt);
     fade(&card_seen, card, dt);
     fade(&ring_seen, p.scene == SCENE_RINGING, dt);
-    bool corner = p.timers.seconds >= 0 && p.scene != SCENE_RINGING && !page;
-    fade(&corner_seen, corner, dt);
+    fade(&corner_seen, timing, dt);
+    if (big && grown >= 1) ring_in = 0;
+    if (big) grown = 0;
+    else if (timing) grown = fminf(grown + dt / 0.6f, 1);
+    else if (corner_seen <= 0) grown = 1;
+    fade(&ring_in, true, dt);
     static timers_view_t last_timer;
-    if (corner) last_timer = p.timers;
+    if (timing) last_timer = p.timers;
     fade(&notice_seen, p.scene == SCENE_NOTICE, dt);
     static card_t last_card;                               // still needed while it fades out
     static bool follow_up;
@@ -917,7 +962,7 @@ void ui_frame(float dt)
     if (rain_seen > 0) sky_rain(t, umbrella_open > 0.5f, rain_seen * (home || asleep ? 1 : 0.4f));
     if (home_seen > 0) draw_home(&p, home_seen);
     if (night_seen > 0) draw_night(&p, night_seen);
-    if (corner_seen > 0) draw_timer(&last_timer, corner_seen, touch_works() ? home_seen : 0);
+    if (corner_seen > 0) draw_timer(&p, &last_timer, corner_seen, touch_works() ? home_seen : 0);
     if (card_seen > 0) draw_card(&p, last_card, card_seen);
     if (bars_seen > 0) draw_bars(follow_up, bars_seen, dt);
     if (page_seen > 0 && last_page == WEATHER_PAGE) draw_weather_page(&p, page_seen);
