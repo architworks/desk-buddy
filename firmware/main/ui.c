@@ -48,7 +48,8 @@ typedef struct {
     bool wifi;
     card_t card;
     weather_card_t weather_card;
-    int timer_card;
+    int timer_card;              // for how many seconds it was set
+    time_t timer_card_end;
     page_id_t open;
 } picture_t;
 
@@ -69,7 +70,7 @@ void show_page(const char *text)            { CHANGE(strlcpy(wanted.page, text, 
 void show_timers(const timers_view_t *t)    { CHANGE(wanted.timers = *t); }
 void show_weather(const weather_t *w, bool wifi) { CHANGE(wanted.weather = *w; wanted.wifi = wifi); }
 void show_weather_card(const weather_card_t *c)  { CHANGE(wanted.card = WEATHER_CARD; wanted.weather_card = *c); }
-void show_timer_card(int seconds)           { CHANGE(wanted.card = TIMER_CARD; wanted.timer_card = seconds); }
+void show_timer_card(int seconds)           { CHANGE(wanted.card = TIMER_CARD; wanted.timer_card = seconds; wanted.timer_card_end = time(NULL) + seconds); }
 void show_open(page_id_t page)              { CHANGE(wanted.open = page); }
 void show_no_card(void)                     { CHANGE(wanted.card = NO_CARD); }
 
@@ -103,7 +104,7 @@ static spring_t face_x = { 240, 0 }, face_y = { 112, 0 }, face_size = { 1.3f, 0 
 
 // How visible each part is: 0 = gone, 1 = there
 static float rain_seen, umbrella_open;
-static float home_seen, night_seen, bars_seen, words_seen, card_seen, ring_seen, notice_seen, page_seen, controls_seen;
+static float home_seen, night_seen, bars_seen, words_seen, card_seen, ring_seen, notice_seen, page_seen, controls_seen, corner_seen;
 
 static void fade(float *seen, bool on, float dt)
 {
@@ -209,11 +210,12 @@ static void draw_home(const picture_t *p, float seen)
             icon_cross(433, 273, 1, INK, seen);
         }
         countdown_text(text, sizeof(text), p->timers.seconds);
-        text_draw(text, 322, 276, PX27, LEFT, SUN, seen);
+        float left = p->timers.seconds >= 3600 ? 308 : 322;          // hours need more room beside the cross
+        text_draw(text, left, 276, PX27, LEFT, SUN, seen);
         text_plain(p->timers.stopwatch ? "Stopwatch" : p->timers.label[0] ? p->timers.label : "Timer", text, sizeof(text));
         text[0] = toupper((unsigned char)text[0]);
         while (text_width(text, PX18) > (can_cancel ? 80 : 150) && strlen(text) > 4) strcpy(text + strlen(text) - 4, "...");
-        text_draw(text, 322, 300, PX18, LEFT, INK, seen * FAINT);
+        text_draw(text, left, 300, PX18, LEFT, INK, seen * FAINT);
         return;
     }
     time_t next = next_alarm(p);
@@ -229,6 +231,18 @@ static void draw_home(const picture_t *p, float seen)
         text_draw("Off", 382, 276, PX27, LEFT, INK, seen);
         text_draw("No alarm", 382, 300, PX18, LEFT, INK, seen * FAINT);
     }
+}
+
+// During a conversation the timer moves to the corner
+static void draw_corner_timer(const timers_view_t *v, float seen)
+{
+    char text[48];
+    countdown_text(text, sizeof(text), v->seconds);
+    text_draw(text, 22, 40, PX27, LEFT, SUN, seen);
+    text_plain(v->stopwatch ? "Stopwatch" : v->label[0] ? v->label : "Timer", text, sizeof(text));
+    text[0] = toupper((unsigned char)text[0]);
+    while (text_width(text, PX18) > 96 && strlen(text) > 4) strcpy(text + strlen(text) - 4, "...");
+    text_draw(text, 22, 63, PX18, LEFT, INK, seen * FAINT);
 }
 
 static void draw_night(const picture_t *p, float seen)
@@ -609,8 +623,12 @@ static void draw_card(const picture_t *p, card_t card, float seen)
             text_draw(text, 342 + x, 176, PX18, LEFT, INK, seen * FAINT);
         }
     } else if (card == TIMER_CARD) {
-        draw_ring(350 + x, 104, 66, 3, SUN, seen);
-        countdown_text(text, sizeof(text), p->timer_card);
+        int left = p->timer_card_end - time(NULL);
+        if (left < 0) left = 0;
+        if (left > p->timer_card) left = p->timer_card;    // the clock was just set
+        draw_ring(350 + x, 104, 66, 3, INK, seen * 0.12f);
+        draw_arc(350 + x, 104, 66, 3, p->timer_card > 0 ? (float)left / p->timer_card : 1, SUN, seen);
+        countdown_text(text, sizeof(text), left);
         text_draw(text, 350 + x, 118, strlen(text) > 5 ? PX27 : PX40, CENTRE, INK, seen);
     }
 }
@@ -888,6 +906,11 @@ void ui_frame(float dt)
     fade(&words_seen, speaking, dt);
     fade(&card_seen, card, dt);
     fade(&ring_seen, p.scene == SCENE_RINGING, dt);
+    bool corner = p.timers.seconds >= 0 && p.scene != SCENE_HOME && p.scene != SCENE_RINGING && !page
+                  && !(card && p.card == TIMER_CARD);      // the card shows the time already
+    fade(&corner_seen, corner, dt);
+    static timers_view_t last_timer;
+    if (corner) last_timer = p.timers;
     fade(&notice_seen, p.scene == SCENE_NOTICE, dt);
     static card_t last_card;                               // still needed while it fades out
     static bool follow_up;
@@ -914,6 +937,7 @@ void ui_frame(float dt)
     if (rain_seen > 0) sky_rain(t, umbrella_open > 0.5f, rain_seen * (home || asleep ? 1 : 0.4f));
     if (home_seen > 0) draw_home(&p, home_seen);
     if (night_seen > 0) draw_night(&p, night_seen);
+    if (corner_seen > 0) draw_corner_timer(&last_timer, corner_seen);
     if (card_seen > 0) draw_card(&p, last_card, card_seen);
     if (bars_seen > 0) draw_bars(follow_up, bars_seen, dt);
     if (page_seen > 0 && last_page == WEATHER_PAGE) draw_weather_page(&p, page_seen);
