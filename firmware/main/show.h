@@ -23,7 +23,6 @@ void show_weather(const weather_t *weather, bool wifi);
 // Beside the face while he talks, until show_no_card
 typedef struct { sky_t sky; bool daylight; int temp, low, rain; } weather_card_t;
 void show_weather_card(const weather_card_t *card);
-void show_timer_card(int seconds);
 void show_no_card(void);
 
 void show_nap(void);                         // he was sent to sleep: doze off once home is back

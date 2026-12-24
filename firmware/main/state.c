@@ -274,8 +274,6 @@ static void do_command(const cJSON *m)
     bool ok = strcmp(text_of(m, "name"), "volume") == 0 ? volume_command(args, &data)
             : strcmp(text_of(m, "name"), "screen.show") == 0 ? page_command(args)
             : timers_command(text_of(m, "name"), args, &data);
-    if (ok && strcmp(text_of(m, "name"), "timer.set") == 0)
-        show_timer_card(cJSON_GetNumberValue(cJSON_GetObjectItem(args, "seconds")));
     ESP_LOGI(TAG, "Command %s: %s", text_of(m, "name"), ok ? "done" : "refused");
     cJSON_AddStringToObject(result, "type", "command.result");
     cJSON_AddNumberToObject(result, "id", cJSON_GetNumberValue(cJSON_GetObjectItem(m, "id")));
