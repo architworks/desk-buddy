@@ -43,6 +43,14 @@ const mood_info_t mood_table[MOOD_COUNT] = {
         .bob = 2.5f, .bob_speed = 0.35f,
         .props = { [CHEEKS] = 1, [HEART] = 1 },
     },
+    [MOOD_RUBBED] = {                   // sways along with the finger, eyes shut
+        .name = "rubbed",
+        .pose   = { .eye = HILL(21, 20), .mouth = GRIN(20, 20), .mouth_y = 3, .face_x = -7 },
+        .second = { .eye = HILL(21, 17), .mouth = GRIN(22, 24), .face_x = 7 },
+        .hold = 0.4f, .hold_second = 0.4f,
+        .mouth_colour = PINK, .bob = 3, .bob_speed = 1.2f,
+        .props = { [CHEEKS] = 1.4f, [HEART] = 1.3f },
+    },
     [MOOD_SHY] = {                      // turns away one side, then the other
         .name = "shy",
         .pose   = { .eye = HILL(19, 15), .mouth = BOWL(9, 4), .eyes_y = 4, .mouth_y = 2, .face_x = -8 },

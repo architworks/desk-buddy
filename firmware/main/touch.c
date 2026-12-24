@@ -21,7 +21,7 @@
 #define HOLD_TIME   0.6f    // seconds
 #define SWIPE_FAR   50      // pixels: 8 mm on this screen
 #define TAP_WOBBLE  15      // a finger never lands perfectly still
-#define TURN_FAR    14      // going back this far is a turn
+#define TURN_FAR    10      // going back this far is a turn
 
 static const char *TAG = "touch";
 static i2c_master_dev_handle_t chip;
@@ -84,12 +84,34 @@ static bool finger(int *x, int *y)
 
 bool touch_works(void) { return chip != NULL; }
 
+// One direction of the finger's path: across, or down
+typedef struct {
+    int low, high;                           // how far it has been
+    int far, way;                            // the furthest it got this way: 1 = up in number, -1 = down
+} path_t;
+
+// Move the path on. true = the finger just went back the way it came.
+static bool turned(path_t *p, int v)
+{
+    if (v < p->low)  p->low = v;
+    if (v > p->high) p->high = v;
+    bool turn = false;
+    if ((p->way >= 0 && v < p->far - TURN_FAR) || (p->way <= 0 && v > p->far + TURN_FAR)) {
+        turn = p->way != 0;
+        p->way = v < p->far ? -1 : 1;
+        p->far = v;
+    } else if ((p->way > 0 && v > p->far) || (p->way < 0 && v < p->far)) {
+        p->far = v;
+    }
+    return turn;
+}
+
 touch_t touch_check(float dt)
 {
     static touch_t t;
     static bool was_down, held_long;
     static float held;                       // for how long
-    static int far_x, way;                   // the furthest it got this way: 1 = right, -1 = left
+    static path_t across, down;
 
     t.gesture = NO_TOUCH;
     int x, y;
@@ -107,23 +129,22 @@ touch_t touch_check(float dt)
     t.now_x = x;
     t.now_y = y;
     if (!was_down) {
-        t.x = far_x = x;
+        t.x = x;
         t.y = y;
-        t.turns = way = 0;
+        t.turns = 0;
+        across = (path_t){ x, x, x, 0 };
+        down = (path_t){ y, y, y, 0 };
         held = 0;
         held_long = false;
         was_down = true;
         return t;
     }
 
-    if ((way >= 0 && x < far_x - TURN_FAR) || (way <= 0 && x > far_x + TURN_FAR)) {
-        int new_way = x < far_x ? -1 : 1;
-        if (way && new_way != way) t.turns++;
-        way = new_way;
-        far_x = x;
-    } else if ((way > 0 && x > far_x) || (way < 0 && x < far_x)) {
-        far_x = x;
-    }
+    // Rubbing works both ways. Only the longer direction counts, because a sideways
+    // swipe also goes up and down a little.
+    bool turn_x = turned(&across, x), turn_y = turned(&down, y);
+    bool wide = across.high - across.low >= down.high - down.low;
+    if (wide ? turn_x : turn_y) t.turns++;
 
     held += dt;
     if (!held_long && held > HOLD_TIME && !t.turns && abs(x - t.x) <= TAP_WOBBLE && abs(y - t.y) <= TAP_WOBBLE) {

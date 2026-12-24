@@ -701,7 +701,7 @@ void ui_touch(const touch_t *t, float dt)
     }
     if (p.open && t->down) state_post(NOTE_BUSY, 0);
     if (!p.open && night_seen > 0.5f) {                    // the first touch only wakes him
-        if (t->gesture) awake = 9;
+        if (t->gesture || t->turns) awake = 9;
         return;
     }
     if (!p.open && t->turns && t->y < 230) petted = 1.8f;
@@ -845,7 +845,7 @@ void ui_frame(float dt)
     act_t act = acts_update(dt, home && !controls && !petted && !touching && !night && !sunrise && !sunset, now_tm.tm_hour);
 
     mood_t mood = p.mood;
-    if (p.scene == SCENE_HOME) mood = act ? acts_mood() : petted > 0 ? MOOD_CONTENT : asleep ? MOOD_ASLEEP : night ? MOOD_SLEEPY : sunrise ? MOOD_CALM : sunset ? MOOD_CONTENT : MOOD_IDLE;
+    if (p.scene == SCENE_HOME) mood = act ? acts_mood() : petted > 0 ? MOOD_RUBBED : asleep ? MOOD_ASLEEP : night ? MOOD_SLEEPY : sunrise ? MOOD_CALM : sunset ? MOOD_CONTENT : MOOD_IDLE;
     static mood_t mood_now = MOOD_IDLE;
     if (mood != mood_now) face_set_mood(mood_now = mood);
 
